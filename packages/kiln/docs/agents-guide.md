@@ -148,6 +148,9 @@ Events live for two runs of the phase that emitted them. Startup runs before the
 - Render-phase work that needs interpolated positions (a custom camera, posing rigs) goes between
   the render plugin's systems: `app.add(Render, Present.after(RenderSync).before(Draw))`. `RenderSync`,
   `InstanceSync` and `Draw` are exported from `kiln`.
+- Post-processing or several passes: set `res.mut(Renderer).draw = (renderer, scene, camera) => …`
+  once `Renderer.renderer` exists, and `Draw` calls it in place of `renderer.render(scene, camera)`
+  (null hands the frame back). `kiln shot` draws through it too.
 - The `kiln()` Vite plugin dedupes `three` and `koota`, so a game and a linked kiln share one copy
   (two copies of three break WebGPU lights: "Light node not found"). Keep `kiln()` in vite.config.ts.
 

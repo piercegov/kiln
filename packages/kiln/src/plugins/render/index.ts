@@ -48,10 +48,16 @@ export interface RendererState {
   width: number
   height: number
   pixelRatio: number
+  /**
+   * Draws the frame in place of `renderer.render(scene, camera)`, when set: a game with its own
+   * passes (post-processing, a pipeline of several draws) sets it once the renderer exists, and
+   * sets it back to null to hand the frame back. Draw calls it last in the Render phase.
+   */
+  draw: ((renderer: import('three/webgpu').WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera) => void) | null
 }
 
 export const Renderer = resource(
-  (): RendererState => ({ renderer: null, backend: null, width: 0, height: 0, pixelRatio: 1 }),
+  (): RendererState => ({ renderer: null, backend: null, width: 0, height: 0, pixelRatio: 1, draw: null }),
   { readonlyProxy: false },
 ).named('Renderer')
 
@@ -160,12 +166,13 @@ export const InstanceSync = system(({ res, time }) => res.get(RenderWork).instan
   unchecked: true,
 })
 
-/** Draws the scene (last of the render plugin's Render-phase systems). Run camera and posing work `.before(Draw)`. */
+/** Draws the scene (last of the render plugin's Render-phase systems), through `Renderer.draw` if the game set one. Run camera and posing work `.before(Draw)`. */
 export const Draw = system(
   ({ res }) => {
     const r = res.get(Renderer)
     if (!r.renderer) return
-    r.renderer.render(res.get(Scene), res.get(Camera))
+    if (r.draw) r.draw(r.renderer, res.get(Scene), res.get(Camera))
+    else r.renderer.render(res.get(Scene), res.get(Camera))
   },
   { name: 'Draw' },
 )
