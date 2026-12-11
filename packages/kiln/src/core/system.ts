@@ -24,6 +24,11 @@ export interface TimeState {
   tick: number
   /** Interpolation factor between the last two fixed steps, for rendering. */
   alpha: number
+  /**
+   * While true no fixed steps run, and none build up to run later; Input, Update, Late and Render
+   * go on. For holding the game still behind a loading screen: `res.mut(Time).paused = true`.
+   */
+  paused?: boolean
 }
 
 /** Resource access. `get` reads (read-only proxy in dev), `mut` writes. */

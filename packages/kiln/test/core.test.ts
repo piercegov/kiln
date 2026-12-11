@@ -331,6 +331,24 @@ describe('loop', () => {
     expect(app.time.elapsed).toBeCloseTo(2, 10)
   })
 
+  test('while time.paused no fixed steps run or build up, and Update goes on', () => {
+    let fixed = 0
+    let updates = 0
+    const app = mk()
+      .add(Fixed, system(() => void fixed++).named('F'))
+      .add(Update, system(() => void updates++).named('U'))
+    app.time.paused = true
+    app.step(3)
+    app.tick(0.1)
+    expect(fixed).toBe(0)
+    expect(updates).toBe(4)
+    app.time.paused = false
+    app.tick(0.01) // nothing banked while paused: under one step
+    expect(fixed).toBe(0)
+    app.step(2)
+    expect(fixed).toBe(2)
+  })
+
   test('startup runs once before the first step', () => {
     const order: string[] = []
     const app = mk()

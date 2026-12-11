@@ -674,7 +674,9 @@ export class App {
       ran++
       for (const h of this.hooks.fixedEnd) void h()
     }
-    if (exactStep) {
+    if (t.paused) {
+      this.acc = 0
+    } else if (exactStep) {
       runFixed()
       this.acc = 0
       t.alpha = 1
