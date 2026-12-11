@@ -32,6 +32,12 @@ export interface AnimatorOptions {
   speed?: number
   /** Where the clips come from. Default: the entity's Model asset. Pass clips for a hand-built MeshRef. */
   clips?: AssetHandle<GLTF> | readonly THREE.AnimationClip[]
+  /**
+   * More glTF files whose clips are added to those (a cast clip kept beside what it's for, on the
+   * same skeleton). The animator binds once every one has loaded; a later file's clip of the same
+   * name replaces an earlier one's.
+   */
+  moreClips?: readonly AssetHandle<GLTF>[]
 }
 
 /**
@@ -42,6 +48,8 @@ export interface AnimatorOptions {
 export class ModelAnimation extends AnimationController {
   /** Clips given in options, instead of the Model's. */
   source: AssetHandle<GLTF> | readonly THREE.AnimationClip[] | null
+  /** Extra clip files (see AnimatorOptions.moreClips). */
+  more: readonly AssetHandle<GLTF>[]
   mixer: THREE.AnimationMixer | null = null
   /** The object the mixer animates (the MeshRef). */
   root: THREE.Object3D | null = null
@@ -52,6 +60,7 @@ export class ModelAnimation extends AnimationController {
     super(options.graph ?? null, options.play)
     this.speed = options.speed ?? 1
     this.source = options.clips ?? null
+    this.more = options.moreClips ?? []
   }
 
   /** The mixer action for a clip (created on first use), or undefined before the model is bound. */
@@ -172,6 +181,15 @@ function clipsOf(src: AssetHandle<GLTF> | readonly THREE.AnimationClip[] | null)
   return h.ready && h.value ? h.value.animations : null
 }
 
+/** `base` with every clip of `more` added, a later clip replacing an earlier one of its name. */
+function withMore(base: readonly THREE.AnimationClip[], more: readonly (readonly THREE.AnimationClip[])[]): readonly THREE.AnimationClip[] {
+  if (more.length === 0) return base
+  const byName = new Map<string, THREE.AnimationClip>()
+  for (const c of base) byName.set(c.name, c)
+  for (const list of more) for (const c of list) byName.set(c.name, c)
+  return [...byName.values()]
+}
+
 /**
  * Advances every Animator one fixed step once its model is in the scene: binds a mixer to the
  * MeshRef, runs the graph (play() requests, transitions, events) and samples the pose. Systems that
@@ -185,7 +203,9 @@ export const AnimateModels = system(
     const run = (anim: ModelAnimation, obj: THREE.Object3D | null, handle: AssetHandle<GLTF> | null, entity: Entity) => {
       if (!obj) return
       if (anim.root !== obj) {
-        const clips = clipsOf(anim.source) ?? clipsOf(handle)
+        const base = clipsOf(anim.source) ?? clipsOf(handle)
+        const extra = anim.more.map((h) => clipsOf(h))
+        const clips = base && !extra.includes(null) ? withMore(base, extra as (readonly THREE.AnimationClip[])[]) : null
         if (!clips) {
           if (!anim.source && !handle) {
             throw new KilnError('anim-no-clips', 'An Animator entity has a MeshRef but no Model and no clips. Spawn it with Model(assets.gltf(path)), or animator({ clips }).')

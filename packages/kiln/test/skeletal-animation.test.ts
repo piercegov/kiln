@@ -116,6 +116,16 @@ describe('skeletal animation', () => {
     expect((mixer as any)._actions.length).toBe(0)
   })
 
+  test('moreClips adds the clips of other files, binding once they have all loaded', async () => {
+    const app = await mk3d()
+    const run = animationGraph({ initial: 'run', states: { run: { clip: 'Run' }, idle: { clip: 'Idle' } } })
+    const { anim } = await spawnWalker(app, { graph: run, moreClips: [app.res(Assets).gltf('models/walker-run.gltf')] })
+    await app.idle()
+    app.step(2)
+    expect(anim.state).toBe('run')
+    expect([...anim.clipsByName.keys()].sort()).toEqual(['Idle', 'Run', 'Walk'])
+  })
+
   test('hand-built MeshRefs take clips; unknown clips list the ones the model has', async () => {
     const app = await mk3d()
     const obj = new THREE.Object3D()
