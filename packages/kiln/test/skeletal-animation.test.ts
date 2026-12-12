@@ -91,6 +91,25 @@ describe('skeletal animation', () => {
     expect(body.position.y).toBeCloseTo(0, 4)
   })
 
+  test('a resting model still binds, advances the graph and emits events on time', async () => {
+    const app = await mk3d()
+    const { body, anim, e } = await spawnWalker(app, { graph: WalkOnly })
+    anim.samplePose = false
+    app.step(1)
+    const bound = body.position.x
+    expect(bound).toBeGreaterThan(0)
+    app.step(13)
+    expect(app.events(AnimationEvent)).toHaveLength(0)
+    app.step(1)
+    expect(app.events(AnimationEvent).map(x => [x.entity, x.name])).toEqual([[e, 'footstep']])
+    expect(body.position.x).toBe(bound)
+    anim.apply()
+    expect(body.position.x).toBeCloseTo(1, 4)
+    anim.samplePose = true
+    app.step(5)
+    expect(body.position.x).toBeCloseTo(4 / 3, 4) // Walk moves from x=0 to x=2 in 30 steps
+  })
+
   test('time events fire once per loop', async () => {
     const app = await mk3d()
     const { e } = await spawnWalker(app, { graph: WalkOnly })

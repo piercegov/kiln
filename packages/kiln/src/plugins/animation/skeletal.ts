@@ -43,7 +43,7 @@ export interface AnimatorOptions {
 /**
  * A 3D entity's animation: the shared controller (`set`, `trigger`, `play`, `state`, `time`,
  * `weight`) driving a Three.js AnimationMixer on the entity's MeshRef. `mixer` and `action(clip)`
- * are there for inspection; the plugin sets every action's time and weight each fixed step.
+ * are there for inspection. By default the plugin samples every fixed step.
  */
 export class ModelAnimation extends AnimationController {
   /** Clips given in options, instead of the Model's. */
@@ -51,6 +51,9 @@ export class ModelAnimation extends AnimationController {
   /** Extra clip files (see AnimatorOptions.moreClips). */
   more: readonly AssetHandle<GLTF>[]
   mixer: THREE.AnimationMixer | null = null
+  /** Sample bones this step. Turn off for distant models to advance only the graph and events.
+   * Binding a new model always samples its first pose. Call apply() to catch up on demand. */
+  samplePose = true
   /** The object the mixer animates (the MeshRef). */
   root: THREE.Object3D | null = null
   readonly clipsByName = new Map<string, THREE.AnimationClip>()
@@ -202,7 +205,8 @@ export const AnimateModels = system(
     const store = res.mut(Mixers)
     const run = (anim: ModelAnimation, obj: THREE.Object3D | null, handle: AssetHandle<GLTF> | null, entity: Entity) => {
       if (!obj) return
-      if (anim.root !== obj) {
+      const binding = anim.root !== obj
+      if (binding) {
         const base = clipsOf(anim.source) ?? clipsOf(handle)
         const extra = anim.more.map((h) => clipsOf(h))
         const clips = base && !extra.includes(null) ? withMore(base, extra as (readonly THREE.AnimationClip[])[]) : null
@@ -216,7 +220,7 @@ export const AnimateModels = system(
         store.live.set(entity, anim)
       }
       anim.step(time.step, sink.for(entity, events))
-      anim.apply()
+      if (binding || anim.samplePose) anim.apply()
     }
     models.each(([anim, obj, handle], e) => run(anim, obj, handle, e))
     plain.each(([anim, obj], e) => run(anim, obj, null, e))
