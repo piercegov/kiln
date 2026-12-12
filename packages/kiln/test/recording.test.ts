@@ -119,6 +119,44 @@ async function playSession(make: () => App, frames = 240): Promise<{ app: App; r
 }
 
 describe('recordings', () => {
+  test('sliced checks sample every entity once a period and the saved spacing survives a round trip', async () => {
+    const make = game()
+    const live = await scenarioApp({ app: make, startup: false }, root)
+    const recorder = new Recorder(live, { checkEvery: 12, checkSlices: 4 })
+    live.boot()
+    live.step(24)
+    const rec: Recording = JSON.parse(JSON.stringify(recorder.stop()))
+    expect(rec.checkSlices).toBe(4)
+    expect(rec.checks.map(c => c.frame)).toEqual([3, 6, 9, 12, 15, 18, 21, 24])
+    expect(rec.final?.entities.length).toBeGreaterThanOrEqual(4)
+    const { app, result } = await replayApp(rec, { app: make }, root)
+    apps.push(app)
+    expect(result).toMatchObject({ divergedAt: null, checked: 8 })
+    expect(stateHash(app)).toBe(stateHash(live))
+    expect(app.snapshot({ precision: 4 }).entities).toEqual(rec.final!.entities)
+    for (const e of live.query(Transform)) {
+      const copy = await scenarioApp({ app: make, startup: false }, root)
+      const replay = new Replayer(copy, rec)
+      const target = copy.query(Transform).find(x => x.id() === e.id())!
+      copy.set(target, Transform, { y: 10 })
+      const changed = await replay.play(12)
+      expect(changed.divergedAt).toBe((e.id() % 4 + 1) * 3)
+    }
+  })
+
+  test('checkpoint slices have whole frame boundaries and a default hash covers the whole world', () => {
+    const app = createApp().use(CorePlugins)
+    apps.push(app)
+    expect(() => new Recorder(app, { checkSlices: 7 })).toThrow('dividing checkEvery')
+    expect(() => new Recorder(app, { checkSlices: 0 })).toThrow('positive whole number')
+    const recorder = new Recorder(app, { checkEvery: 1 })
+    app.boot()
+    app.step(1)
+    const rec = recorder.stop()
+    expect(rec.checkSlices).toBeUndefined()
+    expect(rec.checks[0]?.hash).toBe(stateHash(app))
+  })
+
   test('a replay reproduces a live session exactly: variable frames, analog input, stick, pointer, UI clicks', async () => {
     const { app: live, rec } = await playSession(game())
     expect(rec.frames).toBe(240)

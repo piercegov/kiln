@@ -70,7 +70,7 @@ let recorder: Recorder | null = null
 function startRecording(app: App): void {
   recorder = null
   if (!app.dev || app.config.record === false || app.isBooted) return
-  recorder = new Recorder(app)
+  recorder = new Recorder(app, { checkSlices: app.config.recordSlices })
   const save = async (name?: string): Promise<string | null> => {
     if (!recorder || globalThis.__kiln_app !== app) {
       toast('Nothing to save: hot reload rebuilt the app, so its session no longer replays from boot. Reload the page to record again.')

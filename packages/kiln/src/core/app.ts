@@ -61,11 +61,13 @@ export interface KilnConfig {
   maxFixedSteps?: number
   /** Record every browser session in dev so F8 (or a crash) saves a replayable recording. Default true. */
   record?: boolean
+  /** Spread the browser recorder's 60-frame world check over this many frames. A divisor of 60; default 1. */
+  recordSlices?: number
   /** Module whose default export builds the app, for the CLI and scenarios. Default 'src/main.ts'. */
   entry?: string
 }
 
-export type ResolvedConfig = Required<KilnConfig>
+export type ResolvedConfig = Required<Omit<KilnConfig, 'recordSlices'>> & Pick<KilnConfig, 'recordSlices'>
 
 /** Typed helper for kiln.config.ts. */
 export function defineConfig(config: KilnConfig): KilnConfig {
@@ -84,6 +86,7 @@ function resolveConfig(c: KilnConfig): ResolvedConfig {
     vsync: c.vsync ?? true,
     maxFps: c.maxFps ?? 0,
     record: c.record ?? true,
+    ...(c.recordSlices === undefined ? {} : { recordSlices: c.recordSlices }),
     entry: c.entry ?? 'src/main.ts',
   }
 }

@@ -42,7 +42,9 @@ export interface Recording {
   /** Checkpoint spacing in frames and rounding (decimals) for the state hashes. */
   checkEvery: number
   checkPrecision: number
-  /** State hash (entities and Rng) after the frame's Late phase, every checkEvery frames. */
+  /** When present, check successive groups of entity ids over each checkEvery-frame period. */
+  checkSlices?: number
+  /** Hashes after Late. The clock and Rng are included on every slice. */
   checks: { frame: number; hash: string }[]
   /** Entities and resources when the recording was taken (precision 4). */
   final?: Snapshot
@@ -58,6 +60,8 @@ export interface RecorderOptions {
   checkEvery?: number
   /** Decimals the checkpoint hash rounds numbers to. Default 5. */
   checkPrecision?: number
+  /** Divide each check period evenly across this many groups of entities. Default 1 (all together). */
+  checkSlices?: number
 }
 
 function fnv1a(text: string): string {
@@ -71,13 +75,24 @@ function fnv1a(text: string): string {
 
 /** Hash of the simulation state: every entity's JSON trait values plus the Rng, rounded. */
 export function stateHash(app: App, precision = 5): string {
-  const snap = takeSnapshot(app, { precision, resources: [Rng] })
+  return checkpoint(app, precision)
+}
+
+// The default and old recordings keep exactly the full snapshot hash. For large worlds
+// sample every id once per period, keeping the recording's own spacing during replay.
+function checkpoint(app: App, precision: number, frame = 1, period = 1, slices = 1): string {
+  const index = slices === 1 ? 0 : (frame / (period / slices) - 1) % slices
+  const snap = takeSnapshot(app, {
+    precision, resources: [Rng],
+    include: slices === 1 ? undefined : e => e.id() % slices === index,
+  })
   return fnv1a(JSON.stringify({ tick: snap.tick, entities: snap.entities, resources: snap.resources }))
 }
 
 /** Records a session. Create it before Startup (before app.boot() or app.start()). */
 export class Recorder {
   readonly checkEvery: number
+  readonly checkSlices: number
   readonly checkPrecision: number
   private readonly startFrame: number
   private dt: number[] = []
@@ -102,6 +117,10 @@ export class Recorder {
     }
     this.checkEvery = options.checkEvery ?? 60
     this.checkPrecision = options.checkPrecision ?? 5
+    this.checkSlices = options.checkSlices ?? 1
+    if (!Number.isSafeInteger(this.checkSlices) || this.checkSlices < 1 || (this.checkSlices > 1 && this.checkEvery % this.checkSlices !== 0)) {
+      throw new KilnError('record-slices', 'checkSlices must be a positive whole number dividing checkEvery evenly.')
+    }
     this.startFrame = app.time.frame
     for (const [kind, s] of Object.entries(startStates(app))) this.start[kind] = s.capture()
     this.input = app.ext.input ? app.input.record() : null
@@ -112,8 +131,8 @@ export class Recorder {
       if (exact) this.exact.push(this.frame)
     })
     app.hooks.frameEnd.push(() => {
-      if (!this.active || this.checkEvery <= 0 || this.frame % this.checkEvery !== 0) return
-      this.checks.push({ frame: this.frame, hash: stateHash(app, this.checkPrecision) })
+      if (!this.active || this.checkEvery <= 0 || this.frame % (this.checkEvery / this.checkSlices) !== 0) return
+      this.checks.push({ frame: this.frame, hash: checkpoint(app, this.checkPrecision, this.frame, this.checkEvery, this.checkSlices) })
     })
     app.hooks.error.push((err) => {
       if (!this.active || this.error) return
@@ -163,6 +182,7 @@ export class Recorder {
       ...(Object.keys(this.start).length ? { start: structuredClone(this.start) } : {}),
       channels: this.channels.map((e) => ({ ...e })),
       checkEvery: this.checkEvery,
+      ...(this.checkSlices === 1 ? {} : { checkSlices: this.checkSlices }),
       checkPrecision: this.checkPrecision,
       checks: [...this.checks],
       ...(final ? { final } : {}),
@@ -307,7 +327,7 @@ export class Replayer {
       const want = this.checks.get(frame)
       if (want === undefined) return
       this.result.checked++
-      if (this.result.divergedAt === null && stateHash(app, rec.checkPrecision) !== want) this.result.divergedAt = frame
+      if (this.result.divergedAt === null && checkpoint(app, rec.checkPrecision, frame, rec.checkEvery, rec.checkSlices) !== want) this.result.divergedAt = frame
     })
     app.boot()
     if (rec.input.length) {

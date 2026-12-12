@@ -24,6 +24,8 @@ export interface Snapshot {
 }
 
 export interface SnapshotOptions {
+  /** Limit the snapshot to selected entities. The recorder can sample a different group each frame. */
+  include?: (entity: Entity) => boolean
   /** Only these traits, and only entities that have at least one of them. Default: every trait. */
   traits?: Trait[]
   /** Resources to include, or true for all JSON-friendly ones. Default: none. */
@@ -89,6 +91,7 @@ export function takeSnapshot(app: App, opts: SnapshotOptions = {}): Snapshot {
   const ctx = world[$internal]
   const entities: EntitySnapshot[] = []
   for (const e of world.query()) {
+    if (opts.include && !opts.include(e)) continue
     const id = (e as number) & ENTITY_ID_MASK
     const set = ctx.entityTraits.get(e) as Set<Trait> | undefined
     if (!set) continue
