@@ -80,6 +80,7 @@ export class PhysicsState {
     readonly rapier: any,
     readonly world: any,
     readonly is2D: boolean,
+    readonly options: PhysicsOptions = {},
   ) {
     this.eventQueue = new rapier.EventQueue(true)
   }
@@ -213,7 +214,7 @@ export const CreateBodies = system(
         created.colliders.push(c)
         ps.colliderOwner.set(c.handle, e)
       }
-      if (!e.has(LinearVelocity)) commands.add(e, LinearVelocity, AngularVelocity)
+      if (!e.has(LinearVelocity) && (rb.type !== 'fixed' || ps.options.fixedVelocities !== false)) commands.add(e, LinearVelocity, AngularVelocity)
     })
     loose.forEach((e) => {
       if (ps.bodies.has(e)) return
@@ -274,7 +275,19 @@ export const StepPhysics = system(
   ({ res, time, events }) => {
     const ps = res.mut(Physics)
     ps.world.timestep = time.step
-    ps.world.step(ps.eventQueue)
+    const w = ps.world
+    if (ps.options.rigidOnly && !ps.is2D && w.softBodies.len() === 0) {
+      // Rapier 0.21's World.step also scans every collider and body for proxies that
+      // tear off soft bodies. The same public pipeline without that scan is enough
+      // in a rigid world. Keep using World.step if a soft body has since been added.
+      w.physicsPipeline.step(
+        w.gravity, w.integrationParameters, w.islands, w.broadPhase, w.narrowPhase,
+        w.bodies, w.colliders, w.softBodies, w.impulseJoints, w.multibodyJoints, w.ccdSolver,
+        ps.eventQueue,
+      )
+    } else {
+      w.step(ps.eventQueue)
+    }
     ps.eventQueue.drainCollisionEvents((h1: number, h2: number, started: boolean) => {
       const a = ps.colliderOwner.get(h1)
       const b = ps.colliderOwner.get(h2)
@@ -342,6 +355,10 @@ export const WriteBackTransforms = system(
 export interface PhysicsOptions {
   /** Default [0, -9.81, 0] (3D) or [0, -9.81] (2D). */
   gravity?: [number, number, number?]
+  /** Skip Rapier 3D's scan for torn soft bodies in rigid-only worlds. Default false. */
+  rigidOnly?: boolean
+  /** Add implicit velocity traits to fixed bodies too. Default true. Explicit velocities are always synced. */
+  fixedVelocities?: boolean
 }
 
 /**
@@ -368,7 +385,7 @@ export function physicsPlugin(options: PhysicsOptions = {}): Plugin {
     }
     const g = options.gravity ?? [0, -9.81, 0]
     const world = new R.World(is2D ? { x: g[0], y: g[1] } : { x: g[0], y: g[1], z: g[2] ?? 0 })
-    const state = new PhysicsState(R, world, is2D)
+    const state = new PhysicsState(R, world, is2D, options)
     app.insert(Physics, state)
     app.init(CollisionStarted, CollisionEnded)
     const unsubs = [

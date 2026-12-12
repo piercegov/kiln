@@ -8,6 +8,7 @@ import {
   LinearVelocity,
   Physics,
   PhysicsPlugin,
+  physicsPlugin,
   RigidBody,
   WriteBackTransforms,
 } from '../src/plugins/physics/index.ts'
@@ -28,6 +29,39 @@ function ground(app: App) {
 }
 
 describe('physics', () => {
+  test('rigid-only mode skips the soft-body scan but still syncs bodies and drains collisions', async () => {
+    const app = createApp().use(CorePlugins, physicsPlugin({ rigidOnly: true, fixedVelocities: false }))
+    apps.push(app)
+    await app.ready()
+    const floor = ground(app)
+    const ball = app.spawn(Transform({ y: 2 }), RigidBody, Collider({ shape: 'ball', radius: 0.5 }))
+    const world = app.res(Physics).world
+    let scans = 0
+    const scan = world.mapNewSoftBodies.bind(world)
+    world.mapNewSoftBodies = () => { scans++; scan() }
+    app.step(90)
+    expect(scans).toBe(0)
+    expect(app.has(floor, LinearVelocity)).toBe(false)
+    expect(app.has(ball, AngularVelocity)).toBe(true)
+    expect(app.get(ball, Transform)!.y).toBeCloseTo(0.5, 1)
+    expect(app.events(CollisionStarted)).toHaveLength(1)
+    app.despawn(floor)
+    app.step(45)
+    expect(app.get(ball, Transform)!.y).toBeLessThan(0)
+  })
+
+  test('default worlds still map soft bodies and give fixed bodies velocity traits', async () => {
+    const app = await mk()
+    const floor = ground(app)
+    const world = app.res(Physics).world
+    let scans = 0
+    const scan = world.mapNewSoftBodies.bind(world)
+    world.mapNewSoftBodies = () => { scans++; scan() }
+    app.step(2)
+    expect(scans).toBe(2)
+    expect(app.has(floor, AngularVelocity)).toBe(true)
+  })
+
   test('a ball falls, lands on the ground and reports one collision', async () => {
     const app = await mk()
     ground(app)
