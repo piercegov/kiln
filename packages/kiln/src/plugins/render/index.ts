@@ -77,6 +77,8 @@ export interface RenderOptions {
   maxPixelRatio?: number
   /** Force the WebGL2 backend (kiln shot uses this when WebGPU is unavailable). */
   forceWebGL?: boolean
+  /** Release Three's per-object render state when a MeshRef leaves the scene. Shared assets stay alive. */
+  releaseRenderObjects?: boolean
 }
 
 /** The previous fixed step's transforms, for interpolation. Hidden from the ECS. */
@@ -195,12 +197,22 @@ export function renderPlugin(options: RenderOptions = {}): Plugin {
 
     // ---- MeshRef lifecycle: in the scene while the entity has it, disposed on removal.
     const objects = new Map<number, THREE.Object3D>()
+    function remove(obj: THREE.Object3D) {
+      scene.remove(obj)
+      if (options.releaseRenderObjects) {
+        // In r186 a geometry disposal only invalidates the cached attributes.
+        // Shadow passes and shared materials can still retain the whole object
+        // tree. Use the base disposal event, even for a shared clone, without
+        // invoking subclass teardown of resources owned by its source.
+        obj.traverse(o => THREE.Object3D.prototype.dispose.call(o))
+      }
+    }
     const attach = (e: Entity) => {
       const eid = (e as number) & ENTITY_ID_MASK
       const obj = e.get(MeshRef) as THREE.Object3D | null | undefined
       const prev = objects.get(eid)
       if (prev === obj) return
-      if (prev) scene.remove(prev)
+      if (prev) remove(prev)
       if (!obj) {
         objects.delete(eid)
         return
@@ -215,13 +227,13 @@ export function renderPlugin(options: RenderOptions = {}): Plugin {
       const obj = objects.get(eid)
       if (!obj) return
       objects.delete(eid)
-      scene.remove(obj)
+      remove(obj)
       if (!e.has(SharedMesh) && !obj.userData.kilnShared) disposeObject(obj)
     }
     const unsubs = [world.onAdd(MeshRef, attach), world.onChange(MeshRef, attach), world.onRemove(MeshRef, detach)]
     app.hooks.dispose.push(() => {
       for (const u of unsubs) u()
-      for (const obj of objects.values()) scene.remove(obj)
+      for (const obj of objects.values()) remove(obj)
       objects.clear()
     })
 

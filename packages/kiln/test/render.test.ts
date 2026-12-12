@@ -12,6 +12,8 @@ import {
   MeshRef,
   Mut,
   Render,
+  RenderPlugin,
+  renderPlugin,
   RenderSync,
   Scene,
   setEuler,
@@ -60,6 +62,33 @@ describe('MeshRef lifecycle', () => {
     mesh.geometry.addEventListener('dispose', () => void disposed++)
     app.despawn(app.spawn(Transform, MeshRef(mesh), SharedMesh))
     expect(disposed).toBe(0)
+  })
+
+  test('retiring render objects releases each child on replacement and removal while shared assets survive', () => {
+    const app = createApp().use(...CorePlugins.map(p => p === RenderPlugin ? renderPlugin({ releaseRenderObjects: true }) : p))
+    apps.push(app)
+    const mesh = box()
+    const replacement = mesh.clone()
+    const retired: THREE.Object3D[] = []
+    const assets: string[] = []
+    for (const obj of [mesh, replacement]) obj.addEventListener('dispose', () => retired.push(obj))
+    mesh.geometry.addEventListener('dispose', () => assets.push('geometry'))
+    mesh.material.addEventListener('dispose', () => assets.push('material'))
+    const e = app.spawn(MeshRef(new THREE.Group().add(mesh)), SharedMesh)
+    app.set(e, MeshRef, replacement)
+    expect(retired).toEqual([mesh])
+    app.despawn(e)
+    expect(retired).toEqual([mesh, replacement])
+    expect(assets).toEqual([])
+  })
+
+  test('per-object disposal is opt-in for games that keep removed meshes', () => {
+    const app = mk()
+    const mesh = box()
+    let retired = 0
+    mesh.addEventListener('dispose', () => void retired++)
+    app.despawn(app.spawn(MeshRef(mesh), SharedMesh))
+    expect(retired).toBe(0)
   })
 
   test('commands.spawn with MeshRef works from a system', () => {
