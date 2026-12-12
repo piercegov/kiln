@@ -337,7 +337,7 @@ function pollGamepads(raw: RawInput): void {
   }
 }
 
-function attachDom(app: App, raw: RawInput, canvas: HTMLCanvasElement | undefined): () => void {
+function attachDom(app: App, raw: RawInput, canvas: HTMLCanvasElement | undefined, options: InputOptions): () => void {
   if (typeof window === 'undefined') return () => {}
   const prevent = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
   const onKeyDown = (e: KeyboardEvent) => {
@@ -401,8 +401,21 @@ function attachDom(app: App, raw: RawInput, canvas: HTMLCanvasElement | undefine
   }
   // Pointer lock follows Input.pointerLock: requested when it turns on (works if the page has a
   // recent click) and again on each click into the canvas while it is on; exited when it turns off.
+  // A page can have transient activation without having received any input
+  // (for example, debugger evaluation during a loading screen). Games that
+  // opt in wait for a real gesture, including one on a menu over the canvas.
+  let receivedInput = !options.pointerLockAfterInput
+  const gesture = (e: Event) => {
+    if (e.isTrusted) receivedInput = true
+  }
+  if (!receivedInput) {
+    window.addEventListener('keydown', gesture, true)
+    window.addEventListener('pointerdown', gesture, true)
+    window.addEventListener('click', gesture, true)
+  }
   let wanted = false
   const requestLock = () => {
+    if (!receivedInput) return
     const r = (lockTarget as HTMLElement).requestPointerLock?.() as Promise<void> | undefined
     r?.catch?.(() => {})
   }
@@ -441,6 +454,9 @@ function attachDom(app: App, raw: RawInput, canvas: HTMLCanvasElement | undefine
     if (document.pointerLockElement === lockTarget) document.exitPointerLock()
     document.removeEventListener('pointerlockchange', onLockChange)
     lockTarget.removeEventListener('pointerdown', onLockClick)
+    window.removeEventListener('keydown', gesture, true)
+    window.removeEventListener('pointerdown', gesture, true)
+    window.removeEventListener('click', gesture, true)
     window.removeEventListener('keydown', onKeyDown)
     window.removeEventListener('keyup', onKeyUp)
     window.removeEventListener('blur', onBlur)
@@ -458,9 +474,11 @@ function attachDom(app: App, raw: RawInput, canvas: HTMLCanvasElement | undefine
 export interface InputOptions {
   /** Replaces the default action map. */
   actions?: ActionBindings
+  /** Wait for a key or pointer press on the page before the first mouse capture request. */
+  pointerLockAfterInput?: boolean
 }
 
-/** Builds an input plugin with a custom action map. */
+/** Builds an input plugin with a custom action map or mouse capture policy. */
 export function inputPlugin(options: InputOptions = {}): Plugin {
   return plugin((app) => {
     const raw = new RawInput()
@@ -562,7 +580,7 @@ export function inputPlugin(options: InputOptions = {}): Plugin {
     })
     let detach = () => {}
     app.hooks.start.push((canvas) => {
-      detach = attachDom(app, raw, canvas)
+      detach = attachDom(app, raw, canvas, options)
     })
     app.hooks.dispose.push(() => detach())
   }, 'InputPlugin')

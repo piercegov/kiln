@@ -110,6 +110,51 @@ test(
       await page.waitForFunction(() => document.pointerLockElement === null)
       await advance(page, 'frame', 2)
       expect((await look()).locked).toBe(false)
+
+      // In an opted-in game a script or an automatic map transition can't be
+      // the first thing to grab the mouse, even with browser user activation.
+      await page.addInitScript(() => {
+        const request = Element.prototype.requestPointerLock
+        ;(window as any).requests = 0
+        Element.prototype.requestPointerLock = function (...args) {
+          ;(window as any).requests++
+          return request.apply(this, args)
+        }
+      })
+      const requests = () => page.evaluate(() => (window as any).requests)
+      const load = async (query: string) => {
+        await page.goto(`http://127.0.0.1:${addr.port}/?debug=0${query}`)
+        await page.waitForFunction(() => (window as any).__kiln_app?.isBooted)
+      }
+      await load('&waitForInput')
+      await setLock(true)
+      await advance(page, 'frame', 2)
+      await setLock(false)
+      await advance(page, 'frame', 2)
+      await page.evaluate(() => document.querySelector('canvas')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
+      await setLock(true)
+      await advance(page, 'frame', 2)
+      expect(await requests()).toBe(0)
+      await page.mouse.click(200, 150)
+      await page.waitForFunction(() => !!document.pointerLockElement)
+      await setLock(false)
+      await page.waitForFunction(() => !document.pointerLockElement)
+      await advance(page, 'frame', 2)
+      await setLock(true)
+      await page.waitForFunction(() => !!document.pointerLockElement)
+      expect(await requests()).toBe(2)
+
+      await load('&waitForInput')
+      await page.keyboard.press('Enter')
+      await setLock(true)
+      await page.waitForFunction(() => !!document.pointerLockElement)
+      expect(await requests()).toBe(1)
+
+      // Existing games request on the rising edge even before an input event.
+      await load('')
+      await setLock(true)
+      await advance(page, 'frame', 2)
+      expect(await requests()).toBe(1)
       expect(errors).toEqual([])
     } finally {
       await browser.close()

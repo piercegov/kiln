@@ -1,4 +1,4 @@
-import { createApp, CorePlugins, Fixed, Input, Mut, Startup, system, trait, Transform, Update } from 'kiln-ecs'
+import { createApp, CorePlugins, Fixed, Input, InputPlugin, inputPlugin, Mut, Startup, system, trait, Transform, Update } from 'kiln-ecs'
 
 export const IsPlayer = trait()
 export const Jumps = trait({ count: 0 })
@@ -19,4 +19,8 @@ export const MouseLook = system([Mut(Look)], ([l], { res }) => {
   l.locked = input.pointer.locked
 })
 
-export default () => createApp({ seed: 1 }).use(CorePlugins).add(Startup, SpawnPlayer).add(Fixed, PlayerMove).add(Update, MouseLook)
+export default () => {
+  const wait = new URLSearchParams(globalThis.location?.search).has('waitForInput')
+  const plugins = CorePlugins.map(p => p === InputPlugin && wait ? inputPlugin({ pointerLockAfterInput: true }) : p)
+  return createApp({ seed: 1 }).use(plugins).add(Startup, SpawnPlayer).add(Fixed, PlayerMove).add(Update, MouseLook)
+}
