@@ -13,7 +13,6 @@ export { Instanced, InstanceColor, MeshRef, SharedMesh, Teleported } from './tra
 
 const ENTITY_ID_MASK = (1 << 20) - 1
 const F = 10 // floats per transform: x y z qx qy qz qw sx sy sz
-const FIELDS = ['x', 'y', 'z', 'qx', 'qy', 'qz', 'qw', 'sx', 'sy', 'sz'] as const
 
 /** The Three.js scene every MeshRef object is added to. Exists headless too. */
 export const Scene = resource(() => new THREE.Scene(), { readonlyProxy: false }).named('Scene')
@@ -101,7 +100,19 @@ class PrevTransforms {
   capture(eid: number, store: any, tick: number) {
     this.ensure(eid)
     const o = eid * F
-    for (let k = 0; k < F; k++) this.data[o + k] = store[FIELDS[k]!][eid]
+    // Fixed offsets match interpolate(). Avoid a keyed lookup per field
+    // for every Transform in the world on every fixed tick.
+    const data = this.data
+    data[o] = store.x[eid]
+    data[o + 1] = store.y[eid]
+    data[o + 2] = store.z[eid]
+    data[o + 3] = store.qx[eid]
+    data[o + 4] = store.qy[eid]
+    data[o + 5] = store.qz[eid]
+    data[o + 6] = store.qw[eid]
+    data[o + 7] = store.sx[eid]
+    data[o + 8] = store.sy[eid]
+    data[o + 9] = store.sz[eid]
     this.tick[eid] = tick
   }
 }
@@ -303,28 +314,35 @@ export function renderPlugin(options: RenderOptions = {}): Plugin {
     }
 
     // Compose each ancestor once per sync, including parents shared by meshes and instances.
-    // Keep the scratch space proportional to the largest live hierarchy, not the entity ids.
-    const worldCache = new Map<number, THREE.Matrix4>()
+    // Reuse the slot table as well as the matrices. Clearing and repopulating
+    // a Map allocates new backing storage every frame. Zero means unvisited.
+    let slots = new Uint32Array(1024)
     const matrices: THREE.Matrix4[] = []
     let used = 0
     function worldMatrix(e: Entity, alpha: number, depth = 0): THREE.Matrix4 {
       const eid = (e as number) & ENTITY_ID_MASK
-      const cached = worldCache.get(eid)
-      if (cached) return cached
+      if (eid >= slots.length) {
+        const larger = new Uint32Array(Math.max(prev.tick.length, 2 * eid))
+        larger.set(slots)
+        slots = larger
+      }
+      const cached = slots[eid]!
+      if (cached) return matrices[cached - 1]!
       interpolate(e, alpha)
-      const m = matrices[used++] ??= new THREE.Matrix4()
+      const index = used++
+      const m = matrices[index] ??= new THREE.Matrix4()
       m.compose(_pos, _quat, _scale)
       const parent = depth < 64 ? e.targetFor(ChildOf) : undefined
       if (parent !== undefined && world.has(parent) && parent.has(Transform)) m.premultiply(worldMatrix(parent, alpha, depth + 1))
-      worldCache.set(eid, m)
+      slots[eid] = index + 1
       return m
     }
 
     // RenderSync: copies interpolated Transforms to Three.js objects. One loop, no per-entity closures.
     const sync = (alpha: number) => {
       const ents = world.query(MeshRef, Transform)
+      if (used) slots.fill(0)
       used = 0
-      worldCache.clear()
       for (let i = 0; i < ents.length; i++) {
         const e = ents[i]!
         const obj = objects.get((e as number) & ENTITY_ID_MASK)

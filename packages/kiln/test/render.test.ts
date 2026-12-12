@@ -185,6 +185,8 @@ describe('RenderSync', () => {
     const a = box()
     const b = box()
     app.spawn(Transform({ x: 1 }), MeshRef(a), ChildOf(parent))
+    // Put the second child beyond the original interpolation and slot buffers.
+    for (let i = 0; i < 1024; i++) app.spawn(Velocity)
     app.spawn(Transform({ x: 3 }), MeshRef(b), ChildOf(parent))
     await app.start(undefined, { loop: false })
     app.render()
