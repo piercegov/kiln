@@ -55,14 +55,17 @@ function isThreeObject(v: any): boolean {
 }
 
 function jsonable(v: unknown, depth = 0): boolean {
-  if (v === null || ['number', 'string', 'boolean'].includes(typeof v)) return true
+  if (v === null || typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean') return true
   if (depth > 4 || typeof v !== 'object') return false
   if (isThreeObject(v)) return false
   if (typeof (v as any).toJSON === 'function') return true
   const proto = Object.getPrototypeOf(v)
   if (Array.isArray(v)) return v.every((x) => jsonable(x, depth + 1))
   if (proto !== Object.prototype && proto !== null) return false
-  return Object.values(v as object).every((x) => jsonable(x, depth + 1))
+  for (const key in v) {
+    if (Object.hasOwn(v, key) && !jsonable((v as Record<string, unknown>)[key], depth + 1)) return false
+  }
+  return true
 }
 
 function valueOf(e: Entity, t: Trait, opts: SnapshotOptions): { ok: boolean; value: unknown } {
@@ -72,7 +75,10 @@ function valueOf(e: Entity, t: Trait, opts: SnapshotOptions): { ok: boolean; val
   if (type === 'soa') {
     const out: Record<string, unknown> = {}
     const schema = t.schema as Record<string, unknown>
-    for (const [k, v] of Object.entries(raw as object)) {
+    const fields = raw as Record<string, unknown>
+    for (const k in fields) {
+      if (!Object.hasOwn(fields, k)) continue
+      const v = fields[k]
       if (opts.omitDefaults && schema[k] === v) continue
       if (jsonable(v)) out[k] = round(v, opts.precision)
       else if (opts.refs) out[k] = v
@@ -82,6 +88,10 @@ function valueOf(e: Entity, t: Trait, opts: SnapshotOptions): { ok: boolean; val
   if (opts.refs) return { ok: true, value: raw }
   if (jsonable(raw)) return { ok: true, value: typeof (raw as any)?.toJSON === 'function' ? (raw as any).toJSON() : raw }
   return { ok: false, value: undefined }
+}
+
+function compareNames(a: Trait, b: Trait): number {
+  return traitName(a).localeCompare(traitName(b))
 }
 
 /** Captures entities and trait values. Entities are sorted by id; trait keys by name. */
@@ -97,7 +107,7 @@ export function takeSnapshot(app: App, opts: SnapshotOptions = {}): Snapshot {
     if (!set) continue
     const traits: Record<string, unknown> = {}
     let matched = false
-    const sorted = [...set].sort((a, b) => traitName(a).localeCompare(traitName(b)))
+    const sorted = [...set].sort(compareNames)
     for (const t of sorted) {
       const rel = relationOf(t)
       if (rel) {

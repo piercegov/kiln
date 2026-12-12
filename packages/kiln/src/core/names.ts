@@ -46,7 +46,7 @@ export function isTrait(x: unknown): x is Trait {
 
 /** Name of a Koota trait, falling back to its numeric id. */
 export function traitName(t: Trait): string {
-  return nameOf(t, `Trait#${t.id}`)
+  return names.get(t) ?? `Trait#${t.id}`
 }
 
 ;(globalThis as any).__kiln_name = (obj: unknown, name: string) => setName(obj, name)
