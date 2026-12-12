@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { $ } from 'bun'
-import { existsSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { resolveConfig } from 'vite'
 import { factoryKinds, kiln, shotPage } from '../src/tooling/vite.ts'
 import { shotPlan } from '../src/cli/shot.ts'
@@ -79,6 +81,26 @@ describe('vite plugin', () => {
 
 describe('kiln shot', () => {
   const scene = `${import.meta.dir}/fixtures/scene`
+  // Another shot or dev server can replace Vite's prebundled Three modules
+  // between requests, causing a 504. Isolate the cache and output together.
+  async function render(args: string[] = []) {
+    const dir = mkdtempSync(join(tmpdir(), 'kiln-shot-'))
+    const out = join(dir, 'frame.png')
+    try {
+      const r = await $`bun src/cli/kiln.ts shot --json --steps 30 ${args} --cwd test/fixtures/scene ${out}`
+        .cwd(`${import.meta.dir}/..`)
+        .env({ ...process.env, KILN_TEST_CACHE_DIR: join(dir, '.vite') })
+        .nothrow()
+        .quiet()
+      const result = shotResult(r)
+      expect(existsSync(out)).toBe(true)
+      expect(Bun.file(out).size).toBeGreaterThan(2000)
+      return result
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
   test('--setup, --input and --recording become the page plan, with errors that name the fix', () => {
     const plan = shotPlan(parseArgs(['--setup', 'shots/advance.ts', '--input', '[{"frame":1,"tap":"jump"}]']), scene)
     expect(plan.setup).toBe(`/@fs/${`${scene}/shots/advance.ts`.replace(/^\/+/, '')}`)
@@ -92,15 +114,9 @@ describe('kiln shot', () => {
   test(
     'renders a frame in headless Chromium',
     async () => {
-      const out = `${import.meta.dir}/../.shot-test.png`
-      rmSync(out, { force: true })
-      const r = await $`bun src/cli/kiln.ts shot --json --steps 30 --cwd test/fixtures/scene ${out}`.cwd(`${import.meta.dir}/..`).nothrow().quiet()
-      const res = shotResult(r)
+      const res = await render()
       expect(res.tick).toBe(30)
       expect(['webgpu', 'webgl2']).toContain(res.backend)
-      expect(existsSync(out)).toBe(true)
-      expect(Bun.file(out).size).toBeGreaterThan(2000)
-      rmSync(out, { force: true })
     },
     90_000,
   )
@@ -108,17 +124,10 @@ describe('kiln shot', () => {
   test(
     'runs a setup module and an input script before the steps',
     async () => {
-      const out = `${import.meta.dir}/../.shot-setup-test.png`
-      rmSync(out, { force: true })
       const input = '[{"frame":1,"tap":"jump"}]'
-      const r = await $`bun src/cli/kiln.ts shot --json ${gpu} --steps 30 --setup shots/advance.ts --input ${input} --cwd test/fixtures/scene ${out}`
-        .cwd(`${import.meta.dir}/..`)
-        .nothrow()
-        .quiet()
-      const res = shotResult(r)
+      const res = await render([...gpu, '--setup', 'shots/advance.ts', '--input', input])
       expect(res.errors).toEqual([])
       expect(res.tick).toBe(35) // 5 from the setup module, 30 from --steps
-      rmSync(out, { force: true })
     },
     90_000,
   )
