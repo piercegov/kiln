@@ -112,7 +112,10 @@ export function takeSnapshot(app: App, opts: SnapshotOptions = {}): Snapshot {
   const only = opts.traits ? new Set(opts.traits) : null
   const ctx = world[$internal]
   const entities: EntitySnapshot[] = []
-  for (const e of world.query()) {
+  // A resource-only snapshot (the dev inspector) cannot match a trait. Keep
+  // calling an explicit include predicate, which may collect information.
+  const candidates = only?.size === 0 && !opts.include ? [] : world.query()
+  for (const e of candidates) {
     if (opts.include && !opts.include(e)) continue
     const id = (e as number) & ENTITY_ID_MASK
     const set = ctx.entityTraits.get(e) as Set<Trait> | undefined

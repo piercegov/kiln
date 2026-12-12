@@ -56,6 +56,10 @@ class DebugUI {
   private entityFolder: any
   private resFolder: any
   private resShown = 0
+  private json: any
+  private jsonMonitor?: IntersectionObserver
+  private jsonVisible = true
+  private log?: HTMLDivElement
   /** Whether each trait's folder is open, by path (`Trait`, or `Trait/key/...` inside an object trait), kept across rebuilds. */
   private expanded = new Map<string, boolean>()
   private onKey: (e: KeyboardEvent) => void
@@ -71,10 +75,10 @@ class DebugUI {
     this.graph = new FpsGraph()
     const content = (f.element as HTMLElement).querySelector('.tp-fldv_c') ?? f.element
     content.prepend(this.graph.el)
-    f.addBinding(this.stats, 'fps', { readonly: true, format: (v: number) => v.toFixed(0) })
-    f.addBinding(this.stats, 'ms', { readonly: true, label: 'frame ms', format: (v: number) => v.toFixed(2) })
-    for (const k of ['frame', 'tick', 'entities'] as const) f.addBinding(this.stats, k, { readonly: true, format: (v: number) => v.toFixed(0) })
-    f.addBinding(this.stats, 'backend', { readonly: true })
+    f.addBinding(this.stats, 'fps', { readonly: true, interval: 0, format: (v: number) => v.toFixed(0) })
+    f.addBinding(this.stats, 'ms', { readonly: true, interval: 0, label: 'frame ms', format: (v: number) => v.toFixed(2) })
+    for (const k of ['frame', 'tick', 'entities'] as const) f.addBinding(this.stats, k, { readonly: true, interval: 0, format: (v: number) => v.toFixed(0) })
+    f.addBinding(this.stats, 'backend', { readonly: true, interval: 0 })
 
     const ctl = pane.addFolder({ title: 'Control' })
     const pauseBtn = ctl.addButton({ title: 'Pause' })
@@ -117,7 +121,7 @@ class DebugUI {
       for (const cs of app.systemsIn(p)) {
         const key = `${p.name}/${cs.name}`
         this.systems[key] = 0
-        sys.addBinding(this.systems, key, { readonly: true, format: (v: number) => v.toFixed(3) })
+        sys.addBinding(this.systems, key, { readonly: true, interval: 0, format: (v: number) => v.toFixed(3) })
       }
     }
 
@@ -128,18 +132,59 @@ class DebugUI {
 
     // Plain resources get editable fields (toggle a debug flag, tune a value), above the JSON of everything.
     this.resFolder = pane.addFolder({ title: 'Resources', expanded: false })
-    this.resFolder.addBinding(this.resources, 'json', { readonly: true, multiline: true, rows: 10 })
+    this.json = this.resFolder.addBinding(this.resources, 'json', { readonly: true, interval: 0, multiline: true, rows: 10 })
     this.buildResources()
+    // A single snapshot can be hundreds of kilobytes. Updating Tweakpane's
+    // multiline monitor also forces text layout. It's below all the editable
+    // resource folders and usually well outside the scrollable panel.
+    if (typeof IntersectionObserver !== 'undefined') {
+      this.jsonVisible = false
+      this.jsonMonitor = new IntersectionObserver((entries) => {
+        this.jsonVisible = entries[entries.length - 1]!.isIntersecting
+        if (this.jsonVisible && this.resFolder.expanded) this.refreshResources()
+      })
+      this.jsonMonitor.observe(this.json.element)
+    }
 
+    // One timer for the visible monitors. Tweakpane would otherwise start
+    // a 200 ms interval per binding, even for hundreds of hidden systems.
+    const refreshVisible = () => {
+      if (host.style.display === 'none' || !pane.expanded) return
+      if (f.expanded) {
+        this.stats.entities = app.world.query().length
+        this.stats.backend = app.hasResource(Renderer) ? (app.resource(Renderer).backend ?? '-') : '-'
+        f.refresh()
+      }
+      if (ctl.expanded) ctl.refresh()
+      if (sys.expanded) {
+        for (const p of PHASES) for (const cs of app.systemsIn(p)) this.systems[`${p.name}/${cs.name}`] = cs.timing.avg
+        sys.refresh()
+      }
+      if (ent.expanded) {
+        this.syncEntity()
+        ent.refresh()
+      }
+      if (this.resFolder.expanded) this.refreshResources()
+    }
+    for (const section of [pane, f, ctl, sys, ent, this.resFolder]) {
+      section.on('fold', ({ expanded }: { expanded: boolean }) => {
+        if (expanded) refreshVisible()
+      })
+    }
     this.onKey = (e: KeyboardEvent) => {
-      if (e.code === 'Backquote') host.style.display = host.style.display === 'none' ? '' : 'none'
+      if (e.code !== 'Backquote') return
+      host.style.display = host.style.display === 'none' ? '' : 'none'
+      refreshVisible()
     }
     window.addEventListener('keydown', this.onKey)
-    this.timer = setInterval(() => this.refresh(), 250)
+    this.timer = setInterval(() => {
+      this.sample()
+      refreshVisible()
+    }, 250)
     this.graphTimer = setInterval(() => {
       const now = performance.now()
       const frames = app.time.frame - this.gFrame
-      if (now > this.gTime) this.graph.push((frames * 1000) / (now - this.gTime))
+      if (now > this.gTime) this.graph.push((frames * 1000) / (now - this.gTime), host.style.display !== 'none' && pane.expanded && f.expanded)
       this.gFrame = app.time.frame
       this.gTime = now
     }, 100)
@@ -165,6 +210,9 @@ class DebugUI {
       if (keys.length === 0) continue
       const folder = this.resFolder.addFolder({ title: r.name, expanded: false, index: this.resFolder.children.length - 1 })
       for (const k of keys) folder.addBinding(v, k)
+      folder.on('fold', ({ expanded }: { expanded: boolean }) => {
+        if (expanded) folder.refresh()
+      })
     }
   }
 
@@ -187,7 +235,7 @@ class DebugUI {
     const type = (t[$internal] as any).type
     if (type === 'aos') {
       // An object trait's plain fields are bound to the live object, so edits apply at once and
-      // pane.refresh() shows the game's changes. Class instances (meshes, bodies) aren't opened up.
+      // refreshing the folder shows the game's changes. Class instances (meshes, bodies) aren't opened up.
       const value = e.get(t)
       const tree = traitFields(value)
       if (tree) {
@@ -222,7 +270,6 @@ class DebugUI {
     ;(folder as any).__sync = () => {
       if (!this.app.world.has(e)) return
       Object.assign(rec, e.get(t))
-      folder.refresh()
     }
   }
 
@@ -237,7 +284,7 @@ class DebugUI {
     return folder
   }
 
-  private refresh(): void {
+  private sample(): void {
     const app = this.app
     const now = performance.now()
     const frames = app.time.frame - this.lastFrame
@@ -247,27 +294,86 @@ class DebugUI {
     this.lastTime = now
     this.stats.frame = app.time.frame
     this.stats.tick = app.time.tick
-    this.stats.entities = app.world.query().length
-    this.stats.backend = app.hasResource(Renderer) ? (app.resource(Renderer).backend ?? '-') : '-'
-    for (const p of PHASES) for (const cs of app.systemsIn(p)) this.systems[`${p.name}/${cs.name}`] = cs.timing.avg
+  }
+
+  private refreshResources(): void {
     this.buildResources()
-    try {
-      this.resources.json = JSON.stringify(app.snapshot({ traits: [], resources: true, precision: 3 }).resources, null, 1)
-    } catch {}
+    if (this.jsonVisible) {
+      try {
+        const text = JSON.stringify(this.app.snapshot({ traits: [], resources: true, precision: 3 }).resources, null, 1)
+        if (!this.log && text.length > 16_384) {
+          const textarea = this.json.element.querySelector('textarea')
+          if (textarea) this.log = largeLog(textarea)
+        }
+        if (this.log) updateLog(this.log, text)
+        else {
+          this.resources.json = text
+          this.json.refresh()
+        }
+      } catch {}
+    }
+    for (const folder of this.resFolder.children) if (folder.expanded) folder.refresh()
+  }
+
+  private syncEntity(): void {
     // Entities come and go (startup, despawns): rebuild when the shown one changed.
     const e = this.entityById(this.inspect.id)
     if (e !== this.shownEntity) this.buildEntity()
     else for (const c of [...this.entityFolder.children]) (c as any).__sync?.()
-    this.pane.refresh()
   }
 
   dispose(): void {
     clearInterval(this.timer)
     clearInterval(this.graphTimer)
     window.removeEventListener('keydown', this.onKey)
+    this.jsonMonitor?.disconnect()
     this.pane.dispose()
     this.host.remove()
   }
+}
+
+// Textareas lay out every line even with only ten visible. A large snapshot
+// (20,000 lines) can cost 90 ms on each refresh. Keep the same scroll box
+// and selectable text, letting the browser skip layout for offscreen blocks.
+function largeLog(textarea: HTMLTextAreaElement): HTMLDivElement {
+  const log = document.createElement('div')
+  log.className = textarea.className
+  log.style.cssText = textarea.style.cssText
+  Object.assign(log.style, { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', overflow: 'auto', userSelect: 'text', cursor: 'text' })
+  log.tabIndex = 0
+  log.setAttribute('role', 'textbox')
+  log.setAttribute('aria-readonly', 'true')
+  log.setAttribute('aria-multiline', 'true')
+  log.setAttribute('aria-label', 'Resources as JSON')
+  log.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault()
+      document.getSelection()?.selectAllChildren(log)
+    }
+  })
+  textarea.replaceWith(log)
+  return log
+}
+
+function updateLog(log: HTMLDivElement, text: string): void {
+  const selection = document.getSelection()
+  if (selection && !selection.isCollapsed && log.contains(selection.anchorNode)) return
+  const pinned = log.scrollTop + log.clientHeight >= log.scrollHeight - 1
+  const lines = text.split('\n')
+  const size = 64
+  for (let i = 0; i < lines.length; i += size) {
+    let block = log.children[i / size]
+    if (!block) {
+      const div = document.createElement('div')
+      div.style.contentVisibility = 'auto'
+      div.style.containIntrinsicBlockSize = `auto ${size}lh`
+      block = log.appendChild(div)
+    }
+    const chunk = lines.slice(i, i + size).join('\n')
+    if (block.textContent !== chunk) block.textContent = chunk
+  }
+  while (log.children.length > Math.ceil(lines.length / size)) log.lastElementChild!.remove()
+  if (pinned) log.scrollTop = log.scrollHeight
 }
 
 /**
@@ -288,10 +394,10 @@ class FpsGraph {
     this.el.appendChild(this.canvas)
   }
 
-  push(fps: number): void {
+  push(fps: number, visible: boolean): void {
     this.samples.push(fps)
     if (this.samples.length > this.size) this.samples.shift()
-    this.draw()
+    if (visible) this.draw()
   }
 
   private draw(): void {

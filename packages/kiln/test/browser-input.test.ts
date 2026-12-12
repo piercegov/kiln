@@ -174,3 +174,56 @@ test(
   },
   60_000,
 )
+
+test(
+  'debug resource monitor snapshots only on demand and keeps large dumps selectable',
+  async () => {
+    const server = await createServer({
+      root: `${import.meta.dir}/fixtures/input`,
+      configFile: false,
+      plugins: [kiln()],
+      logLevel: 'error',
+      server: { port: 0, host: '127.0.0.1', hmr: false },
+    })
+    await server.listen()
+    const addr = server.httpServer!.address() as { port: number }
+    const browser = await chromium.launch({ executablePath: findChromium(chromium), headless: true, args: ['--use-angle=swiftshader'] })
+    try {
+      const page = await browser.newPage()
+      const errors: string[] = []
+      page.on('pageerror', (e) => errors.push(e.message))
+      await page.goto(`http://127.0.0.1:${addr.port}/?debug=1`)
+      await page.waitForFunction(() => (window as any).__kiln_app?.isBooted)
+      const count = () => page.evaluate(() => (window as any).snapshots)
+      await page.evaluate(() => {
+        const w = window as any
+        w.snapshots = 0
+        w.rows = Array.from({ length: 3000 }, (_, i) => i)
+        w.__kiln_app.snapshot = () => ({ resources: { rows: w.rows, revision: ++w.snapshots } })
+      })
+      // Reopening the inspector forces a refresh. Resources are still collapsed.
+      await page.keyboard.press('Backquote')
+      await page.keyboard.press('Backquote')
+      expect(await count()).toBe(0)
+      const folder = page.locator('#kiln-debug button').filter({ hasText: /^Resources$/ })
+      await folder.click()
+      const log = page.getByRole('textbox', { name: 'Resources as JSON' })
+      await log.focus()
+      await page.keyboard.press('Control+a')
+      const data = await page.evaluate(() => JSON.parse(document.getSelection()!.toString()))
+      expect(data.rows).toHaveLength(3000)
+      expect(data.rows[2999]).toBe(2999)
+      await page.evaluate(() => {
+        ;(window as any).rows = [42]
+        document.getSelection()!.removeAllRanges()
+      })
+      await page.waitForFunction(() => document.querySelector('[aria-label="Resources as JSON"]')?.childElementCount === 1)
+      expect(JSON.parse((await log.textContent())!).rows).toEqual([42])
+      expect(errors).toEqual([])
+    } finally {
+      await browser.close()
+      await server.close()
+    }
+  },
+  60_000,
+)

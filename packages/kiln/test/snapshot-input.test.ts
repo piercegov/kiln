@@ -44,6 +44,18 @@ const SpawnEnemies = system(({ commands }) => {
 })
 
 describe('snapshots', () => {
+  test('an empty trait list captures only resources, preserving explicit entity filters', () => {
+    const app = mk().init(Score)
+    const e = app.spawn(Health, IsEnemy)
+    const opts = { traits: [], resources: [Score] }
+    const snapshot = app.snapshot(opts)
+    expect(snapshot.entities).toEqual([])
+    expect(snapshot.resources).toEqual({ Score: app.res(Score) })
+    let seen = false
+    expect(app.snapshot({ ...opts, include: (entity) => (seen = entity === e) })).toEqual(snapshot)
+    expect(seen).toBe(true)
+  })
+
   test('captures requested traits and resources as JSON', () => {
     const app = mk().init(Score)
     const e = app.spawn(Transform({ x: 1 }), Health({ hp: 3 }), IsEnemy)
