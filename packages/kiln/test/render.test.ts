@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import * as THREE from 'three'
+import { getStore } from 'koota'
 import {
   App,
   Camera,
@@ -89,6 +90,25 @@ describe('MeshRef lifecycle', () => {
     mesh.addEventListener('dispose', () => void retired++)
     app.despawn(app.spawn(MeshRef(mesh), SharedMesh))
     expect(retired).toBe(0)
+  })
+
+  test('release waits for removal listeners and preserves a new MeshRef in a reused slot', () => {
+    const app = createApp().use(...CorePlugins.map(p => p === RenderPlugin ? renderPlugin({ releaseRenderObjects: true }) : p))
+    apps.push(app)
+    const a = box(), b = box(), c = box()
+    const e = app.spawn(MeshRef(a))
+    const f = app.spawn(MeshRef(b))
+    const store = getStore(app.world, MeshRef)
+    const removed: unknown[] = []
+    app.world.onRemove(MeshRef, entity => removed.push(entity.get(MeshRef)))
+    app.despawn(e)
+    f.remove(MeshRef)
+    f.add(MeshRef(c))
+    expect(removed).toEqual([a, b])
+    app.step(1)
+    expect(store[e.id()]).toBeNull()
+    expect(f.get(MeshRef)).toBe(c)
+    expect(c.parent).toBe(app.res(Scene))
   })
 
   test('commands.spawn with MeshRef works from a system', () => {

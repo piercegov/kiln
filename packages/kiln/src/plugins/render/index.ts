@@ -197,6 +197,18 @@ export function renderPlugin(options: RenderOptions = {}): Plugin {
 
     // ---- MeshRef lifecycle: in the scene while the entity has it, disposed on removal.
     const objects = new Map<number, THREE.Object3D>()
+    const retired = new Set<number>()
+    if (options.releaseRenderObjects) {
+      // Koota keeps an AoS value in its slot after removal. A single stale
+      // group can retain a whole level. Let onRemove subscribers read it first
+      // and skip slots which have been filled again, including recycled ids.
+      app.hooks.frameEnd.push(() => {
+        if (!retired.size) return
+        const store = getStore(world, MeshRef)
+        for (const eid of retired) if (!objects.has(eid)) store[eid] = null
+        retired.clear()
+      })
+    }
     function remove(obj: THREE.Object3D) {
       scene.remove(obj)
       if (options.releaseRenderObjects) {
@@ -227,6 +239,7 @@ export function renderPlugin(options: RenderOptions = {}): Plugin {
       const obj = objects.get(eid)
       if (!obj) return
       objects.delete(eid)
+      if (options.releaseRenderObjects) retired.add(eid)
       remove(obj)
       if (!e.has(SharedMesh) && !obj.userData.kilnShared) disposeObject(obj)
     }
