@@ -245,7 +245,7 @@ export function renderPlugin(options: RenderOptions = {}): Plugin {
       }
     })
 
-    function writeTransform(e: Entity, obj: THREE.Object3D, alpha: number) {
+    function interpolate(e: Entity, alpha: number) {
       const eid = (e as number) & ENTITY_ID_MASK
       const s = getStore(world, Transform) as any
       const interp = alpha < 1 && eid < prev.tick.length && prev.tick[eid] === app.time.tick - 1
@@ -268,21 +268,27 @@ export function renderPlugin(options: RenderOptions = {}): Plugin {
         const len = Math.hypot(_quat.z, _quat.w) || 1
         _quat.set(0, 0, _quat.z / len, _quat.w / len)
       }
+    }
+
+    function writeTransform(e: Entity, obj: THREE.Object3D, alpha: number) {
+      interpolate(e, alpha)
       obj.position.copy(_pos)
       obj.quaternion.copy(_quat)
       obj.scale.copy(_scale)
     }
 
-    // World matrices for ChildOf chains, composed once per frame.
+    // Compose each ancestor once per sync, including parents shared by meshes and instances.
+    // Keep the scratch space proportional to the largest live hierarchy, not the entity ids.
     const worldCache = new Map<number, THREE.Matrix4>()
-    let cacheFrame = -1
+    const matrices: THREE.Matrix4[] = []
+    let used = 0
     function worldMatrix(e: Entity, alpha: number, depth = 0): THREE.Matrix4 {
       const eid = (e as number) & ENTITY_ID_MASK
-      let m = worldCache.get(eid)
-      if (m && cacheFrame === app.time.frame) return m
-      const tmp = new THREE.Object3D()
-      writeTransform(e, tmp, alpha)
-      m = new THREE.Matrix4().compose(tmp.position, tmp.quaternion, tmp.scale)
+      const cached = worldCache.get(eid)
+      if (cached) return cached
+      interpolate(e, alpha)
+      const m = matrices[used++] ??= new THREE.Matrix4()
+      m.compose(_pos, _quat, _scale)
       const parent = depth < 64 ? e.targetFor(ChildOf) : undefined
       if (parent !== undefined && world.has(parent) && parent.has(Transform)) m.premultiply(worldMatrix(parent, alpha, depth + 1))
       worldCache.set(eid, m)
@@ -292,7 +298,7 @@ export function renderPlugin(options: RenderOptions = {}): Plugin {
     // RenderSync: copies interpolated Transforms to Three.js objects. One loop, no per-entity closures.
     const sync = (alpha: number) => {
       const ents = world.query(MeshRef, Transform)
-      cacheFrame = -1
+      used = 0
       worldCache.clear()
       for (let i = 0; i < ents.length; i++) {
         const e = ents[i]!
@@ -302,12 +308,10 @@ export function renderPlugin(options: RenderOptions = {}): Plugin {
           worldMatrix(e, alpha).decompose(obj.position, obj.quaternion, obj.scale)
         } else writeTransform(e, obj, alpha)
       }
-      cacheFrame = app.time.frame
     }
 
     // ---- Instancing: one InstancedMesh per key, matrices rewritten each frame.
     const instMeshes = new Map<string, { mesh: THREE.InstancedMesh; count: number; colored: boolean }>()
-    const tmpObj = new THREE.Object3D()
     const tmpMat = new THREE.Matrix4()
     const tmpColor = new THREE.Color()
     const counts = new Map<string, number>()
@@ -363,8 +367,8 @@ export function renderPlugin(options: RenderOptions = {}): Plugin {
           const rec = instMeshes.get(keys[(e as number) & ENTITY_ID_MASK]!)!
           if (e.targetFor(ChildOf) !== undefined) tmpMat.copy(worldMatrix(e, alpha))
           else {
-            writeTransform(e, tmpObj, alpha)
-            tmpMat.compose(tmpObj.position, tmpObj.quaternion, tmpObj.scale)
+            interpolate(e, alpha)
+            tmpMat.compose(_pos, _quat, _scale)
           }
           rec.mesh.setMatrixAt(rec.count, tmpMat)
           const c = e.get(InstanceColor)

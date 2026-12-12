@@ -129,6 +129,22 @@ describe('RenderSync', () => {
     expect(childMesh.position.z).toBeCloseTo(-1, 5)
   })
 
+  test('siblings reuse ancestors only within one render, even when the frame counter is unchanged', async () => {
+    const app = mk()
+    const root = app.spawn(Transform({ x: 10 }))
+    const parent = app.spawn(Transform({ x: 2 }), ChildOf(root))
+    const a = box()
+    const b = box()
+    app.spawn(Transform({ x: 1 }), MeshRef(a), ChildOf(parent))
+    app.spawn(Transform({ x: 3 }), MeshRef(b), ChildOf(parent))
+    await app.start(undefined, { loop: false })
+    app.render()
+    expect([a.position.x, b.position.x]).toEqual([13, 15])
+    app.set(root, Transform, { x: 20 })
+    app.render()
+    expect([a.position.x, b.position.x]).toEqual([23, 25])
+  })
+
   test('2D mode uses an orthographic camera and Z-only rotation', async () => {
     const app = mk({ mode: '2d' })
     expect((app.res(Camera) as THREE.OrthographicCamera).isOrthographicCamera).toBe(true)
