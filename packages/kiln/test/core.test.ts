@@ -246,6 +246,60 @@ describe('events', () => {
     app.step(1)
     expect(got).toEqual([4, 5])
   })
+
+  test('an event from outside Fixed waits for the next fixed step, however many frames come first', () => {
+    const got: number[] = []
+    const seen: number[] = []
+    let frame = 0
+    const EmitOnce = system(({ events }) => {
+      if (frame++ === 0) events.emit(Hit, { target: 0 as Entity, amount: 7 })
+    })
+    const Read = system(({ events }) => {
+      for (const h of events.read(Hit)) got.push(h.amount)
+    })
+    const Watch = system(({ events }) => {
+      for (const h of events.read(Hit)) seen.push(h.amount)
+    })
+    const app = mk().add(Update, EmitOnce, Watch.after(EmitOnce)).add(Fixed, Read)
+    // 360 frames a second against 60 steps: five frames pass before the first step.
+    for (let i = 0; i < 5; i++) app.tick(1 / 360)
+    expect(app.time.tick).toBe(0)
+    expect(got).toEqual([])
+    app.emit(Hit, { target: 0 as Entity, amount: 8 }) // a DOM callback between frames
+    for (let i = 0; i < 3; i++) app.tick(1 / 360)
+    expect(app.time.tick).toBe(1)
+    expect(got).toEqual([7, 8])
+    // Each reader still sees each once, and the wait ends with the step: a reader added now finds neither.
+    expect(seen).toEqual([7, 8])
+    const late: number[] = []
+    app.add(
+      Fixed,
+      system(({ events }) => {
+        for (const h of events.read(Hit)) late.push(h.amount)
+      }).named('LateReader'),
+    )
+    for (let i = 0; i < 12; i++) app.tick(1 / 360)
+    expect(late).toEqual([])
+    expect(got).toEqual([7, 8])
+  })
+
+  test('with the clock paused no step is coming, so an event from Update is gone after two frames', () => {
+    const got: number[] = []
+    let frame = 0
+    const EmitOnce = system(({ events }) => {
+      if (frame++ === 0) events.emit(Hit, { target: 0 as Entity, amount: 7 })
+    })
+    const Read = system(({ events }) => {
+      for (const h of events.read(Hit)) got.push(h.amount)
+    })
+    const app = mk().add(Update, EmitOnce).add(Fixed, Read)
+    app.time.paused = true
+    for (let i = 0; i < 4; i++) app.tick(1 / 360)
+    app.time.paused = false
+    for (let i = 0; i < 12; i++) app.tick(1 / 360)
+    expect(app.time.tick).toBe(2)
+    expect(got).toEqual([])
+  })
 })
 
 describe('resources', () => {

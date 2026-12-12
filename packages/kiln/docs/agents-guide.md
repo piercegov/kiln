@@ -118,7 +118,9 @@ fixed steps. If you hand-roll one, count steps, not floats: subtracting `time.st
 6. `Render`: copies Transform to Three.js (interpolated by `alpha`) and draws. Skipped headless.
 
 Commands apply at the end of each phase run, so a spawn is visible to systems in the next phase run.
-Events live for two runs of the phase that emitted them. Startup runs before the first step.
+Events live for two runs of the phase that emitted them, and one emitted outside `Fixed` also waits
+for the next fixed step, so its `Fixed` readers see it at any frame rate. Startup runs before the
+first step.
 
 ## Rules the schedule enforces at startup
 

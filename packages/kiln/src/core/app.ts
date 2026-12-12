@@ -263,7 +263,7 @@ export class App {
   readonly world: World
   readonly dev: boolean
   readonly time: TimeState
-  readonly bus = new EventBus()
+  readonly bus = new EventBus(Fixed.block)
   readonly queue = new CommandQueue()
   /** App-level command queue; systems share it. */
   readonly commands: Commands
@@ -683,6 +683,7 @@ export class App {
     t.frame++
     for (const h of this.hooks.frameStart) void h(dt, exactStep)
     t.dt = dt
+    this.bus.waitForFixed = !t.paused
     this.runPhase(InputPhase)
 
     const step = t.step

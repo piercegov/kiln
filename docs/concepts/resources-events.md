@@ -86,6 +86,10 @@ Register events with `.init(Damaged, RoundOver)` in `src/main.ts`, so `kiln desc
 - An event lives for two runs of the phase that emitted it, then is dropped.
 - All of one frame's `Fixed` steps count as a single run, so a reader in `Update` sees every event
   that frame's steps emitted.
+- An event emitted outside `Fixed` (in `Update`, or from a DOM callback) also waits for the next
+  fixed step before it is dropped. Frames can come faster than fixed steps (240 frames a second
+  against 60 steps), and its `Fixed` readers would otherwise miss it. While `Time.paused` holds the
+  steps, nothing waits.
 - A reader that runs before the emitter (in the same phase, or an earlier one) sees the events on
   its next run.
 

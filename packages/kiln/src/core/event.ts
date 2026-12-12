@@ -11,7 +11,10 @@ export interface EventType<T = void> {
   named(name: string): this
 }
 
-/** Defines a typed event. Events live for two runs of the phase that emitted them. */
+/**
+ * Defines a typed event. Events live for two runs of the phase that emitted them, and one emitted
+ * outside Fixed also waits for the next fixed step, so its Fixed readers see it at any frame rate.
+ */
 export function event<T = void>(): EventType<T> {
   const e: EventType<T> = {
     [$event]: true,
@@ -38,6 +41,8 @@ interface Entry {
   /** Cleanup cadence: which phase block it belongs to, and that block's run number. */
   block: number
   run: number
+  /** How many times the fixed block had run when it was emitted. */
+  fixed: number
 }
 
 class Channel {
@@ -49,15 +54,25 @@ class Channel {
  * Double-buffered event storage. Each emitted event is tagged with the phase block that emitted
  * it and lives until that block has started twice more. A whole frame's Fixed steps count as one
  * block run, so readers in any phase see every event exactly once, however many steps ran.
+ *
+ * An event from any other block also waits for the fixed block to run once more. Frames can come
+ * faster than fixed steps (240 frames a second against 60 steps), and without the wait an event
+ * from Update, or from a DOM callback, would be two frames old and gone before the step that
+ * reads it. While the clock is paused no step is coming, so nothing waits.
  */
 export class EventBus {
   private channels = new Map<EventType<any>, Channel>()
   private runs: number[] = []
+  /** False while fixed steps are held (the clock is paused): events age by their own block alone. */
+  waitForFixed = true
   /** Block the next emit is attributed to. */
   currentBlock = 0
   /** Everything emitted during the current app.step() call, for tests. */
   private recorder = new Map<EventType<any>, unknown[]>()
   recording = false
+
+  /** `fixedBlock` is the fixed step's block; without one (-1) nothing waits for it. */
+  constructor(private readonly fixedBlock = -1) {}
 
   register(e: EventType<any>): void {
     if (!this.channels.has(e)) this.channels.set(e, new Channel())
@@ -76,16 +91,17 @@ export class EventBus {
     return c
   }
 
-  /** Called once per frame for each phase block that runs. Drops events two runs old. */
+  /** Called once per frame for each phase block that runs. Drops events two runs old, once a fixed step has had its chance at them. */
   beginBlock(block: number): void {
     const run = (this.runs[block] ?? 0) + 1
     this.runs[block] = run
+    const fixed = this.fixedBlock < 0 || block === this.fixedBlock || !this.waitForFixed ? Infinity : (this.runs[this.fixedBlock] ?? 0)
     for (const c of this.channels.values()) {
       const entries = c.entries
       let w = 0
       for (let r = 0; r < entries.length; r++) {
         const en = entries[r]!
-        if (en.block === block && en.run < run - 1) continue
+        if (en.block === block && en.run < run - 1 && en.fixed < fixed) continue
         entries[w++] = en
       }
       entries.length = w
@@ -95,7 +111,7 @@ export class EventBus {
   emit(e: EventType<any>, data: unknown): void {
     const c = this.channel(e)
     const block = this.currentBlock
-    c.entries.push({ seq: ++c.seq, data, block, run: this.runs[block] ?? 0 })
+    c.entries.push({ seq: ++c.seq, data, block, run: this.runs[block] ?? 0, fixed: this.runs[this.fixedBlock] ?? 0 })
     if (this.recording) {
       let list = this.recorder.get(e)
       if (!list) this.recorder.set(e, (list = []))

@@ -46,7 +46,8 @@ exact. `app.tick(dt)` runs one frame with a real delta, the way the browser does
   next `Fixed` step (and to `Update`), not to later systems in the same step.
 - **Events** live for two runs of the phase that emitted them, and each reader sees each event once.
   A whole frame's `Fixed` steps count as one run, so a reader in `Update` sees every event emitted
-  in that frame's steps, however many ran.
+  in that frame's steps, however many ran. An event emitted outside `Fixed` also waits for the next
+  fixed step, so a `Fixed` reader sees it however many frames come between two steps.
 - **Resource writes** are immediate.
 - **State transitions** requested with `set()` apply at the start of the next frame.
 

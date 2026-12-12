@@ -131,7 +131,8 @@ for `kiln describe` with `withLabel(cond, 'scoreAtLeast10')`. The built-in state
 [States](./states).
 
 A skipped system doesn't read events, so it only sees events emitted while it was off if they are
-still alive when it runs again (events live for two runs of the phase that emitted them).
+still alive when it runs again (events live for two runs of the phase that emitted them, and until
+the next fixed step if they came from outside `Fixed`).
 
 ## Options
 
