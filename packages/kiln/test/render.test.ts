@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import * as THREE from 'three'
 import { getStore } from 'koota'
-import { wholeUniformGroups } from '../src/plugins/render/index.ts'
+import { nodeFrameClock, wholeUniformGroups } from '../src/plugins/render/index.ts'
 import {
   App,
   Camera,
@@ -325,4 +325,24 @@ describe('instancing', () => {
     await app.start(undefined, { loop: false })
     expect(() => app.render()).toThrow("Call defineInstanced('nope', { geometry, material })")
   })
+})
+
+test('passes get a new Three node frame between display refreshes, never a double step', () => {
+  const nodeFrame = { frameId: 2, update() { this.frameId++ } }
+  const info = { autoReset: true, frame: 2, resets: 0, reset() { this.resets++ } }
+  const begin = nodeFrameClock({ _nodes: { nodeFrame }, info })
+  begin()
+  expect(info.frame).toBe(2)
+  begin()
+  expect(info.frame).toBe(3)
+  expect(info.resets).toBe(1)
+  // Three has already advanced the clock on a display tick.
+  info.frame = ++nodeFrame.frameId
+  begin()
+  expect(nodeFrame.frameId).toBe(4)
+  expect(info.resets).toBe(1)
+  info.autoReset = false
+  begin()
+  expect(info.frame).toBe(5)
+  expect(info.resets).toBe(1)
 })

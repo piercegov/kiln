@@ -30,12 +30,16 @@ export default defineConfig({
 | `maxFixedSteps` | `5` | Most fixed steps per frame |
 | `vsync` | `true` | Pace browser frames with `requestAnimationFrame` |
 | `maxFps` | `0` | Cap on browser frames per second; `0` means no cap |
+| `maxFramesInFlight` | unset | Opt into overlapping CPU and WebGPU work with VSync off |
 | `record` | `true` | Record dev browser sessions so F8 or a crash saves a recording |
 | `entry` | `'src/main.ts'` | The module whose default export builds the app |
 
 `vsync` and `maxFps` can change at runtime through `app.frameRate`, and the debug panel has controls
-for both. With `vsync: false` frames run back to back, keeping at most one frame of GPU work in
-flight, which is useful for measuring throughput.
+for both. With `vsync: false` the default WebGPU loop waits for each frame to finish on the GPU.
+Set `maxFramesInFlight: 2` to start the next frame while the GPU works on the previous one.
+Kiln then advances Three's node clock for every rendered frame, including multiple frames within
+one display interval. The browser still controls presentation. With this option set, hidden tabs
+and backends without a GPU completion fence follow `requestAnimationFrame`.
 
 ## Overrides
 

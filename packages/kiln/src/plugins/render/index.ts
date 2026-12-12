@@ -235,6 +235,26 @@ export const Draw = system(
   { name: 'Draw' },
 )
 
+/** Keep r186's once-per-frame scene and post passes in step with Kiln's render loop. */
+export function nodeFrameClock(renderer: {
+  _nodes: { nodeFrame: { frameId: number; update(): void } }
+  info: { autoReset: boolean; reset(): void; frame: number }
+}): () => void {
+  const { nodeFrame } = renderer._nodes
+  const { info } = renderer
+  let last = -1
+  return () => {
+    // Three advances its node clock on requestAnimationFrame. Two Kiln frames
+    // in one display interval would otherwise reuse the same scene texture.
+    if (nodeFrame.frameId === last) {
+      if (info.autoReset) info.reset()
+      nodeFrame.update()
+      info.frame = nodeFrame.frameId
+    }
+    last = nodeFrame.frameId
+  }
+}
+
 /** Builds a render plugin with options. */
 export function renderPlugin(options: RenderOptions = {}): Plugin {
   return plugin((app) => {
@@ -389,8 +409,10 @@ export function renderPlugin(options: RenderOptions = {}): Plugin {
       return m
     }
 
+    let beginFrame: (() => void) | undefined
     // RenderSync: copies interpolated Transforms to Three.js objects. One loop, no per-entity closures.
     const sync = (alpha: number) => {
+      beginFrame?.()
       const ents = world.query(MeshRef, Transform)
       if (used) slots.fill(0)
       used = 0
@@ -518,6 +540,9 @@ export function renderPlugin(options: RenderOptions = {}): Plugin {
       // Lets the uncapped browser loop wait for submitted GPU work (see App.runLoop).
       const device = (renderer.backend as any)?.device as { queue?: { onSubmittedWorkDone?: () => Promise<void> } } | undefined
       if (device?.queue?.onSubmittedWorkDone) app.ext.gpuFence = () => device.queue!.onSubmittedWorkDone!()
+      if (app.config.maxFramesInFlight !== undefined && THREE.REVISION === '186' && app.ext.gpuFence) {
+        beginFrame = nodeFrameClock(renderer as any)
+      }
       const camera = app.resource(Camera)
       const resize = () => {
         const w = canvas.clientWidth || canvas.width || 800

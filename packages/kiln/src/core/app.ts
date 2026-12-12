@@ -57,6 +57,9 @@ export interface KilnConfig {
   vsync?: boolean
   /** Cap on browser frames per second; 0 means no cap. Default 0. */
   maxFps?: number
+  /** Opt into paced WebGPU frames with vsync off. Overlap up to this many submissions.
+   * Without a GPU fence or in a hidden tab, follow requestAnimationFrame instead. */
+  maxFramesInFlight?: number
   /** Most fixed steps per frame. Default 5. */
   maxFixedSteps?: number
   /** Record every browser session in dev so F8 (or a crash) saves a replayable recording. Default true. */
@@ -69,7 +72,7 @@ export interface KilnConfig {
   entry?: string
 }
 
-type OptionalSettings = 'recordSlices' | 'cacheQueries'
+type OptionalSettings = 'recordSlices' | 'cacheQueries' | 'maxFramesInFlight'
 export type ResolvedConfig = Required<Omit<KilnConfig, OptionalSettings>> & Pick<KilnConfig, OptionalSettings>
 
 /** Typed helper for kiln.config.ts. */
@@ -88,6 +91,7 @@ function resolveConfig(c: KilnConfig): ResolvedConfig {
     maxFixedSteps: c.maxFixedSteps ?? 5,
     vsync: c.vsync ?? true,
     maxFps: c.maxFps ?? 0,
+    ...(c.maxFramesInFlight === undefined ? {} : { maxFramesInFlight: c.maxFramesInFlight }),
     record: c.record ?? true,
     ...(c.recordSlices === undefined ? {} : { recordSlices: c.recordSlices }),
     ...(c.cacheQueries === undefined ? {} : { cacheQueries: c.cacheQueries }),
@@ -320,8 +324,13 @@ export class App {
     const alive = () => !this.disposed && token === this.loopToken
     let last = performance.now()
     let nextAllowed = 0
-    // With vsync off, frames run back to back via MessageChannel, one GPU frame in flight at a time
-    // (see the fence below). requestAnimationFrame still ticks to restart the pump after a switch.
+    // With vsync off, the message pump can start another CPU frame before
+    // the GPU finishes the last one. By default wait after every frame.
+    const limit = this.config.maxFramesInFlight
+    const capacity = limit && Number.isSafeInteger(limit) && limit > 0 ? limit : 1
+    const paced = () => this.frameRate.vsync || (limit !== undefined &&
+      (!this.ext.gpuFence || (typeof document !== 'undefined' && document.hidden)))
+    let pending = 0
     let pumping = false
     const channel = typeof MessageChannel !== 'undefined' ? new MessageChannel() : null
 
@@ -349,8 +358,14 @@ export class App {
         if (this.hooks.error.length === 0) console.error(err)
       }
     }
+    const resume = () => channel!.port2.postMessage(0)
+    const complete = () => {
+      // The first completion from a full queue restarts the pump. Other
+      // completions only free a slot. Rejected fences also release theirs.
+      if (pending-- === capacity) resume()
+    }
     const pump = () => {
-      if (!alive() || this.frameRate.vsync) {
+      if (!alive() || paced()) {
         pumping = false
         return
       }
@@ -364,11 +379,12 @@ export class App {
         return
       }
       runFrame(now)
-      // Keep at most one frame of GPU work in flight. Without this backpressure the GPU queue
-      // fills with hundreds of frames and the compositor's own work waits behind them.
       const fence = this.ext.gpuFence as (() => Promise<unknown>) | undefined
-      if (fence) fence().then(() => channel!.port2.postMessage(0), () => channel!.port2.postMessage(0))
-      else channel!.port2.postMessage(0)
+      if (fence) {
+        pending++
+        void fence().then(complete, complete)
+      }
+      if (pending < capacity) resume()
     }
     if (channel) channel.port1.onmessage = pump
     const onRaf = (t: number) => {
@@ -376,7 +392,7 @@ export class App {
       requestAnimationFrame(onRaf)
       void t
       const now = performance.now()
-      if (this.frameRate.vsync || !channel) {
+      if (!channel || paced()) {
         if (capOk(now)) runFrame(now)
         return
       }

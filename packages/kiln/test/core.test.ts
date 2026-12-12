@@ -475,3 +475,52 @@ test('a thrown KilnError is a KilnError', () => {
     expect((e as Error).message).toContain('Pass systems made with system()')
   }
 })
+
+// Drive both browser callbacks by hand. A real timeout racing the GPU would
+// make the assertions depend on how busy the test host happens to be.
+test('the message pump overlaps bounded GPU work, resumes once and switches back to vsync', async () => {
+  const raf: FrameRequestCallback[] = []
+  const messages: (() => void)[] = []
+  const old = { requestAnimationFrame: globalThis.requestAnimationFrame, MessageChannel: globalThis.MessageChannel }
+  const app = createApp({ vsync: false, maxFramesInFlight: 2 })
+  const fences: { resolve(): void; reject(): void }[] = []
+  app.ext.gpuFence = () => new Promise<void>((resolve, reject) => fences.push({ resolve, reject }))
+  try {
+    Object.assign(globalThis, {
+      requestAnimationFrame: (fn: FrameRequestCallback) => raf.push(fn),
+      MessageChannel: class {
+        port1 = { onmessage() {} }
+        port2 = { postMessage: () => messages.push(this.port1.onmessage) }
+      },
+    })
+    await app.start()
+    raf.shift()!(0)
+    expect(app.time.frame).toBe(1)
+    messages.shift()!()
+    raf.shift()!(0)
+    expect(app.time.frame).toBe(2)
+    expect(messages).toHaveLength(0)
+    fences.shift()!.resolve()
+    fences.shift()!.reject()
+    await Promise.resolve()
+    expect(messages).toHaveLength(1)
+    messages.shift()!()
+    expect(app.time.frame).toBe(3)
+    app.frameRate.vsync = true
+    messages.shift()!()
+    expect(app.time.frame).toBe(3)
+    raf.shift()!(0)
+    expect(app.time.frame).toBe(4)
+    app.frameRate.vsync = false
+    delete app.ext.gpuFence
+    raf.shift()!(0)
+    expect(app.time.frame).toBe(5)
+    expect(messages).toHaveLength(0)
+    fences.shift()!.resolve()
+    await Promise.resolve()
+    expect(messages).toHaveLength(0)
+  } finally {
+    app.dispose()
+    Object.assign(globalThis, old)
+  }
+})
