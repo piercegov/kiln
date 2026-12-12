@@ -10,6 +10,21 @@ import { addNames } from '../src/tooling/names.ts'
 // CI runners have no GPU, and WebGPU on them logs device errors; WebGL2 (SwiftShader) renders cleanly.
 const gpu = process.env.CI ? ['--webgl'] : []
 
+// Keep passing browser runs quiet, but include the CLI's error and the
+// page's console output when a renderer fails to start or draw.
+function shotResult(r: $.ShellOutput) {
+  const stdout = r.stdout.toString().trim()
+  const report = `kiln shot exited ${r.exitCode}\n${stdout}\n${r.stderr.toString()}`
+  let result
+  try {
+    result = JSON.parse(stdout.split('\n').pop()!)
+  } catch (cause) {
+    throw new Error(report, { cause })
+  }
+  expect(result.ok, report).toBe(true)
+  return result
+}
+
 describe('vite plugin', () => {
   test('factoryKinds tells system-only modules apart', () => {
     expect(factoryKinds('export const A = system(() => {})\nexport const B = system([X], f)')).toEqual(['system', 'system'])
@@ -80,8 +95,7 @@ describe('kiln shot', () => {
       const out = `${import.meta.dir}/../.shot-test.png`
       rmSync(out, { force: true })
       const r = await $`bun src/cli/kiln.ts shot --json --steps 30 --cwd test/fixtures/scene ${out}`.cwd(`${import.meta.dir}/..`).nothrow().quiet()
-      const res = JSON.parse(r.stdout.toString().trim().split('\n').pop()!)
-      expect(res.ok).toBe(true)
+      const res = shotResult(r)
       expect(res.tick).toBe(30)
       expect(['webgpu', 'webgl2']).toContain(res.backend)
       expect(existsSync(out)).toBe(true)
@@ -101,9 +115,8 @@ describe('kiln shot', () => {
         .cwd(`${import.meta.dir}/..`)
         .nothrow()
         .quiet()
-      const res = JSON.parse(r.stdout.toString().trim().split('\n').pop()!)
+      const res = shotResult(r)
       expect(res.errors).toEqual([])
-      expect(res.ok).toBe(true)
       expect(res.tick).toBe(35) // 5 from the setup module, 30 from --steps
       rmSync(out, { force: true })
     },
