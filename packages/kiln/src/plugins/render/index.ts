@@ -110,10 +110,13 @@ export interface RenderOptions {
   wholeUniformGroups?: boolean
 }
 
+// -1 is a valid lookup before the first fixed step.
+const UNCAPTURED = -2
+
 /** The previous fixed step's transforms, for interpolation. Hidden from the ECS. */
 class PrevTransforms {
   data = new Float64Array(F * 1024)
-  tick = new Int32Array(1024).fill(-0x7fffffff)
+  tick = new Int32Array(1024).fill(UNCAPTURED)
 
   ensure(eid: number) {
     if (eid < this.tick.length) return
@@ -121,7 +124,7 @@ class PrevTransforms {
     while (n <= eid) n *= 2
     const d = new Float64Array(F * n)
     d.set(this.data)
-    const t = new Int32Array(n).fill(-0x7fffffff)
+    const t = new Int32Array(n).fill(UNCAPTURED)
     t.set(this.tick)
     this.data = d
     this.tick = t
@@ -293,6 +296,12 @@ export function renderPlugin(options: RenderOptions = {}): Plugin {
 
     // ---- Previous transforms for interpolation, captured at the start of each fixed step.
     const prev = new PrevTransforms()
+    // The arrays use just the slot, not the entity generation. A new occupant
+    // can render before the next capture, particularly during a paused level swap.
+    unsubs.push(world.onRemove(Transform, e => {
+      const eid = (e as number) & ENTITY_ID_MASK
+      if (eid < prev.tick.length) prev.tick[eid] = UNCAPTURED
+    }))
     const capture = () => {
       const ents = world.query(Transform)
       if (ents.length === 0) return

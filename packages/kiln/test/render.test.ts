@@ -143,6 +143,22 @@ describe('MeshRef lifecycle', () => {
 })
 
 describe('RenderSync', () => {
+  test('a recycled entity never interpolates from the old occupant while fixed steps are paused', async () => {
+    const app = mk({ fixedHz: 10 })
+    const old = app.spawn(Transform({ x: -42, sx: 2, qy: 1, qw: 0 }))
+    await app.start(undefined, { loop: false })
+    app.tick(0.15)
+    app.time.paused = true
+    app.despawn(old)
+    const mesh = box()
+    const fresh = app.spawn(Transform({ x: 70 }), MeshRef(mesh))
+    expect(fresh.id()).toBe(old.id())
+    app.tick(0.05)
+    expect(mesh.position.x).toBe(70)
+    expect(mesh.scale.x).toBe(1)
+    expect(mesh.quaternion.w).toBe(1)
+  })
+
   test('interpolates between the last two fixed steps by alpha', async () => {
     const app = mk({ fixedHz: 10 }).add(Fixed, Movement)
     const mesh = box()
