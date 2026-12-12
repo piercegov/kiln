@@ -4,7 +4,7 @@ import type { App } from '../../core/app.ts'
 import { plugin, type Plugin } from '../../core/plugin.ts'
 import { resource } from '../../core/resource.ts'
 import { Render } from '../../core/schedule.ts'
-import { system } from '../../core/system.ts'
+import { system, type Res } from '../../core/system.ts'
 import { KilnError } from '../../core/errors.ts'
 import { ChildOf, Transform } from '../../core/transform.ts'
 import { Instanced, InstanceColor, MeshRef, SharedMesh, Teleported } from './traits.ts'
@@ -186,11 +186,14 @@ function disposeObject(root: THREE.Object3D): void {
 
 /** This app's render state behind the exported systems. The plugin inserts it. */
 const RenderWork = resource(
-  (): { sync(alpha: number): void; instances(alpha: number): void } => ({
+  (): { sync(alpha: number): void; instances(alpha: number): void; warm(key: string, colored: boolean): void } => ({
     sync() {
       throw new KilnError('no-render-plugin', 'RenderSync ran in an app without the render plugin. Add RenderPlugin (CorePlugins includes it) before scheduling against it.')
     },
     instances() {},
+    warm() {
+      throw new KilnError('no-render-plugin', 'warmInstances needs RenderPlugin (CorePlugins includes it).')
+    },
   }),
   { readonlyProxy: false },
 ).named('RenderWork')
@@ -211,6 +214,15 @@ export const InstanceSync = system(({ res, time }) => res.get(RenderWork).instan
   reads: [Transform, Instanced, InstanceColor],
   unchecked: true,
 })
+
+/**
+ * Draws one instance behind a loading screen to prepare the real batch's buffers and shaders.
+ * Call from Render after InstanceSync and before Draw. Set colored for keys using InstanceColor.
+ * Leaves live instances alone. The next InstanceSync restores the actual count and hides empty batches.
+ */
+export function warmInstances(res: Res, key: string, colored = false): void {
+  res.mut(RenderWork).warm(key, colored)
+}
 
 /** Draws the scene (last of the render plugin's Render-phase systems), through `Renderer.draw` if the game set one. Run camera and posing work `.before(Draw)`. */
 export const Draw = system(
@@ -393,7 +405,7 @@ export function renderPlugin(options: RenderOptions = {}): Plugin {
     }
 
     // ---- Instancing: one InstancedMesh per key, matrices rewritten each frame.
-    const instMeshes = new Map<string, { mesh: THREE.InstancedMesh; count: number; colored: boolean }>()
+    const instMeshes = new Map<string, { mesh: THREE.InstancedMesh; count: number; colored: boolean; hideEmpty: boolean }>()
     const tmpMat = new THREE.Matrix4()
     const tmpColor = new THREE.Color()
     const counts = new Map<string, number>()
@@ -420,7 +432,7 @@ export function renderPlugin(options: RenderOptions = {}): Plugin {
         rec.mesh.dispose()
       }
       scene.add(mesh)
-      rec = { mesh, count: 0, colored: false }
+      rec = { mesh, count: 0, colored: false, hideEmpty: rec?.hideEmpty ?? false }
       instMeshes.set(key, rec)
       return rec
     }
@@ -431,6 +443,21 @@ export function renderPlugin(options: RenderOptions = {}): Plugin {
       }
       instMeshes.clear()
     })
+
+    // With WebGPU the instance attributes are part of the node graph. Warming a
+    // throwaway copy still leaves shader construction on the first real draw.
+    function warm(key: string, colored: boolean) {
+      const rec = instMesh(key, 1)
+      if (rec.count) return
+      rec.hideEmpty = true
+      rec.mesh.visible = true
+      rec.mesh.count = 1
+      if (colored && !rec.colored) {
+        rec.mesh.setColorAt(0, tmpColor.setRGB(1, 1, 1))
+        rec.mesh.instanceColor!.needsUpdate = true
+        rec.colored = true
+      }
+    }
 
     // InstanceSync: writes Instanced entities' interpolated transforms into their shared InstancedMesh.
     const instances = (alpha: number) => {
@@ -464,12 +491,16 @@ export function renderPlugin(options: RenderOptions = {}): Plugin {
       }
       for (const r of instMeshes.values()) {
         r.mesh.count = r.count
+        if (r.hideEmpty) {
+          r.mesh.visible = r.count > 0
+          if (!r.count) continue
+        }
         r.mesh.instanceMatrix.needsUpdate = true
         if (r.mesh.instanceColor) r.mesh.instanceColor.needsUpdate = true
       }
     }
 
-    app.insert(RenderWork, { sync, instances })
+    app.insert(RenderWork, { sync, instances, warm })
     app.add(Render, RenderSync, InstanceSync.after(RenderSync), Draw.after(RenderSync, InstanceSync))
 
     app.hooks.start.push(async (canvas) => {

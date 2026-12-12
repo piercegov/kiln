@@ -258,6 +258,40 @@ test('core never imports Three.js', () => {
 })
 
 describe('instancing', () => {
+  test('a warm draw uses the real buffers, expires next render and never displaces live instances', async () => {
+    const { defineInstanced, InstanceSync, Instanced, InstanceColor, warmInstances } = await import('../src/index.ts')
+    const key = defineInstanced('test-warm', { geometry: new THREE.BoxGeometry(), material: new THREE.MeshBasicMaterial(), capacity: 2 })
+    let warming = true
+    const warm = system(({ res }) => { if (warming) warmInstances(res, key, true) })
+    const app = mk().add(Render, warm.after(InstanceSync).before(Draw))
+    await app.start(undefined, { loop: false })
+    app.render()
+    const scene = app.res(Scene)
+    const mesh = scene.getObjectByName('instanced:test-warm') as THREE.InstancedMesh
+    const color = mesh.instanceColor!
+    expect([mesh.visible, mesh.count, color.count]).toEqual([true, 1, 2])
+    expect(app.query(Instanced)).toHaveLength(0)
+    warming = false
+    app.render()
+    expect([mesh.visible, mesh.count]).toEqual([false, 0])
+    warming = true
+    app.spawn(Transform, Instanced(key), InstanceColor({ r: 0.5, g: 1, b: 0 }))
+    app.spawn(Transform, Instanced(key))
+    app.render()
+    expect(scene.getObjectByName(mesh.name)).toBe(mesh)
+    expect([mesh.visible, mesh.count]).toEqual([true, 2])
+    expect(mesh.instanceColor).toBe(color)
+    expect([...color.array]).toEqual([0.5, 1, 0, 1, 1, 1])
+    warming = false
+    app.spawn(Transform, Instanced(key))
+    app.render()
+    const grown = scene.getObjectByName(mesh.name) as THREE.InstancedMesh
+    expect(grown.count).toBe(3)
+    for (const e of [...app.query(Instanced)]) app.despawn(e)
+    app.render()
+    expect([grown.visible, grown.count]).toEqual([false, 0])
+  })
+
   test('Instanced entities share one InstancedMesh per key, interpolated and coloured', async () => {
     const { defineInstanced, Instanced, InstanceColor } = await import('../src/index.ts')
     defineInstanced('test-bullet', { geometry: new THREE.SphereGeometry(0.1), material: new THREE.MeshBasicMaterial(), capacity: 2 })
