@@ -96,8 +96,23 @@ export function installEntityGuards(): void {
   }
 }
 
+// get() returns a new snapshot each time. Only the error handler is shared:
+// it needs the original system and trait even if a copy escapes the frame.
+const copyHandlers = new WeakMap<GuardTarget, WeakMap<Trait, ProxyHandler<object>>>()
+
 function readonlyCopy(value: object, s: GuardTarget, t: Trait): object {
-  return new Proxy(value, {
+  let handlers = copyHandlers.get(s)
+  if (!handlers) copyHandlers.set(s, (handlers = new WeakMap()))
+  let handler = handlers.get(t)
+  if (!handler) {
+    handler = copyHandler(s, t)
+    handlers.set(t, handler)
+  }
+  return new Proxy(value, handler)
+}
+
+function copyHandler(s: GuardTarget, t: Trait): ProxyHandler<object> {
+  return {
     set(_, key) {
       const n = traitName(t)
       const fix = s.writes.has(t)
@@ -108,7 +123,7 @@ function readonlyCopy(value: object, s: GuardTarget, t: Trait): object {
         `${s.name} wrote ${n}.${String(key)} on the copy entity.get() returns, so the write would be lost. ${fix}`,
       )
     },
-  })
+  }
 }
 
 const WORLD_WRITES = new Set(['spawn', 'add', 'remove', 'set', 'destroy', 'reset', 'init'])

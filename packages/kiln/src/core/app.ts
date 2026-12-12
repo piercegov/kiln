@@ -200,7 +200,7 @@ class ResAccess implements Res {
     this.owner?.resReads.add(r)
     const v = this.app.resource(r)
     if (!this.app.dev || r.opaque || this.owner?.unchecked || typeof v !== 'object' || v === null) return v
-    return this.readonly(v as object, r.name, r.name) as T
+    return (this.proxies.get(v) ?? this.wrap(v, r.name, r.name)) as T
   }
 
   mut<T>(r: Resource<T>): T {
@@ -212,18 +212,18 @@ class ResAccess implements Res {
     return this.app.hasResource(r)
   }
 
-  private readonly(v: object, path: string, rname: string): object {
-    let p = this.proxies.get(v)
-    if (p) return p
+  // Build the diagnostic path only on a miss. A tight loop often reads
+  // the same nested resource objects thousands of times per tick.
+  private wrap(v: object, path: string, rname: string): object {
     const owner = this.owner
     const self = this
     const native = needsTargetReceiver(v)
-    p = new Proxy(v, {
+    const p = new Proxy(v, {
       get(target, key, receiver) {
         const out = Reflect.get(target, key, native ? target : receiver)
         if (typeof out === 'function') return native ? out.bind(target) : out
         if (typeof out === 'object' && out !== null && typeof key === 'string') {
-          return self.readonly(out, `${path}.${key}`, rname)
+          return self.proxies.get(out) ?? self.wrap(out, `${path}.${key}`, rname)
         }
         return out
       },

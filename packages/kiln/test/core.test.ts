@@ -239,6 +239,38 @@ describe('resources', () => {
 })
 
 describe('dev guards', () => {
+  test('copies stay distinct and keep the reading system, trait and advice after the step', () => {
+    const seen: { hp: number }[] = []
+    let velocity!: { x: number }
+    const Read = system([Health], (_, { entity }) => {
+      seen.push(entity.get(Health)!)
+      velocity = entity.get(Velocity)!
+    }).named('Read')
+    const Write = system([Mut(Health)], (_, { entity }) => {
+      entity.set(Health, { hp: 8 })
+      seen.push(entity.get(Health)!)
+    }).named('Write')
+    const app = mk().add(Fixed, chain(Read, Write))
+    app.spawn(Health, Velocity)
+    app.step(2)
+    expect(seen.map(x => x.hp)).toEqual([10, 8, 8, 8])
+    expect(seen[1]).not.toBe(seen[3])
+    expect(() => { seen[2]!.hp = 0 }).toThrow(/Read wrote Health.hp.*Add Mut\(Health\)/)
+    expect(() => { seen[3]!.hp = 0 }).toThrow(/Write wrote Health.hp.*Use entity.set\(Health/)
+    expect(() => { velocity.x = 0 }).toThrow('Read wrote Velocity.x')
+  })
+
+  test('resource proxy cache keeps the diagnostic path on nested reads', () => {
+    const Nested = resource({ inner: { x: 1 } }).named('Nested')
+    const Inspect = system(({ res }) => {
+      const a = res.get(Nested).inner
+      const b = res.get(Nested).inner
+      expect(a).toBe(b)
+      b.x = 2
+    }).named('Inspect')
+    expect(() => mk().add(Fixed, Inspect).step(1)).toThrow('Inspect wrote Nested.inner.x through res.get(Nested)')
+  })
+
   test('writing a read-only row field throws with the fix', () => {
     const Bad = system([Transform, Velocity], ([t]) => {
       ;(t as any).x = 1
