@@ -60,6 +60,34 @@ export const Renderer = resource(
   { readonlyProxy: false },
 ).named('Renderer')
 
+interface UniformBinding {
+  byteLength: number
+  isNodeUniformsGroup?: boolean
+  addUniformUpdateRange?: (uniform: unknown) => void
+}
+
+const noRanges = () => {}
+
+/**
+ * On r186 all node uniforms already write their changed values into a full CPU
+ * mirror. When update() reports a change with no ranges, WebGPUBindingUtils
+ * sends that mirror in a single write. For small groups this avoids filling a Set on every
+ * update and several writes for fields separated only by padding.
+ *
+ * Scope this to one renderer and leave raw buffers, storage, large groups and
+ * the dirty checks themselves alone. Never change a Three prototype.
+ */
+export function wholeUniformGroups(backend: { createUniformBuffer?: (binding: UniformBinding) => void }): void {
+  const create = backend.createUniformBuffer
+  if (typeof create !== 'function') return
+  backend.createUniformBuffer = function (binding) {
+    create.call(this, binding)
+    if (binding.isNodeUniformsGroup && binding.byteLength <= 2048 && typeof binding.addUniformUpdateRange === 'function') {
+      binding.addUniformUpdateRange = noRanges
+    }
+  }
+}
+
 export interface RenderOptions {
   /** Clear colour. Default 0x1a1d23. */
   background?: THREE.ColorRepresentation | null
@@ -78,6 +106,8 @@ export interface RenderOptions {
   forceWebGL?: boolean
   /** Release Three's per-object render state when a MeshRef leaves the scene. Shared assets stay alive. */
   releaseRenderObjects?: boolean
+  /** WebGPU: upload changed node uniform groups of at most 2 KiB in one write. Default: Three's partial ranges. */
+  wholeUniformGroups?: boolean
 }
 
 /** The previous fixed step's transforms, for interpolation. Hidden from the ECS. */
@@ -442,6 +472,9 @@ export function renderPlugin(options: RenderOptions = {}): Plugin {
       const state = app.resource(Renderer)
       state.renderer = renderer
       state.backend = (renderer.backend as any)?.isWebGPUBackend ? 'webgpu' : 'webgl2'
+      if (options.wholeUniformGroups && state.backend === 'webgpu' && THREE.REVISION === '186') {
+        wholeUniformGroups(renderer.backend as any)
+      }
       // Lets the uncapped browser loop wait for submitted GPU work (see App.runLoop).
       const device = (renderer.backend as any)?.device as { queue?: { onSubmittedWorkDone?: () => Promise<void> } } | undefined
       if (device?.queue?.onSubmittedWorkDone) app.ext.gpuFence = () => device.queue!.onSubmittedWorkDone!()

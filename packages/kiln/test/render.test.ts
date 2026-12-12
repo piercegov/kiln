@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import * as THREE from 'three'
 import { getStore } from 'koota'
+import { wholeUniformGroups } from '../src/plugins/render/index.ts'
 import {
   App,
   Camera,
@@ -26,6 +27,27 @@ import {
 } from '../src/index.ts'
 
 const Velocity = trait({ x: 0, y: 0, z: 0 })
+
+test('only small WebGPU node groups on the opted-in renderer skip individual update ranges', () => {
+  const range = () => {}
+  const group = { byteLength: 2048, isNodeUniformsGroup: true, addUniformUpdateRange: range }
+  const raw = { ...group, isNodeUniformsGroup: false }
+  const big = { ...group, byteLength: 2064 }
+  const other = { ...group }
+  const backend = { created: 0, createUniformBuffer(_binding: unknown) { this.created++ } }
+  const plain = { ...backend }
+  wholeUniformGroups(backend)
+  backend.createUniformBuffer(group)
+  backend.createUniformBuffer(raw)
+  backend.createUniformBuffer(big)
+  plain.createUniformBuffer(other)
+  expect(backend.created).toBe(3)
+  expect(group.addUniformUpdateRange).not.toBe(range)
+  expect(raw.addUniformUpdateRange).toBe(range)
+  expect(big.addUniformUpdateRange).toBe(range)
+  expect(other.addUniformUpdateRange).toBe(range)
+})
+
 const Movement = system([Mut(Transform), Velocity], ([t, v], { time }) => {
   t.x += v.x * time.step
 })
