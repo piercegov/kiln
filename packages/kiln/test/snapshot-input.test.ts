@@ -21,6 +21,7 @@ import { checkDeterminism } from '../src/cli/check.ts'
 const Health = trait({ hp: 10 })
 const Velocity = trait({ x: 0, y: 0, z: 0 })
 const IsEnemy = trait()
+const Payload = trait(() => [] as unknown[])
 const Score = resource({ value: 0 })
 
 const apps: App[] = []
@@ -52,6 +53,24 @@ describe('snapshots', () => {
     expect(s.entities).toEqual([{ id: e.id(), gen: e.generation(), traits: { Health: { hp: 3 }, IsEnemy: true } }])
     expect(s.resources).toEqual({ Score: { value: 7 } })
     expect(JSON.parse(JSON.stringify(s))).toEqual(s)
+  })
+
+  test('compact snapshots round copies, skip array holes and keep non-JSON data only with refs', () => {
+    const app = mk()
+    const sparse = new Array(4)
+    sparse[3] = [0, false, null]
+    const other = [new Map()]
+    const a = app.spawn(Velocity({ x: 1.23456 }), Payload(sparse))
+    app.spawn(Payload(other))
+    const opts = { traits: [Velocity, Payload], precision: 2, omitDefaults: true }
+    const shot = app.snapshot(opts)
+    app.set(a, Velocity, { x: 5 })
+    expect(shot.entities).toHaveLength(1)
+    expect(shot.entities[0]!.traits).toEqual({ Velocity: { x: 1.23 }, Payload: sparse })
+    expect(JSON.parse(JSON.stringify(shot)).entities[0].traits.Payload).toEqual([null, null, null, [0, false, null]])
+    const raw = app.snapshot({ ...opts, refs: true })
+    expect(raw.entities[1]!.traits.Payload).toBe(other)
+    expect(raw.entities[0]!.traits.Velocity).toEqual({ x: 5 })
   })
 
   test('diff shows added, removed and changed fields', () => {

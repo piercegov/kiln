@@ -1,4 +1,4 @@
-import { $internal, $relation, type ConfigurableTrait, type Entity, type Relation, type Trait } from 'koota'
+import { $internal, $relation, getStore, type ConfigurableTrait, type Entity, type Relation, type Trait } from 'koota'
 import type { App } from './app.ts'
 import { KilnError } from './errors.ts'
 import { traitByName, traitName } from './names.ts'
@@ -60,7 +60,14 @@ function jsonable(v: unknown, depth = 0): boolean {
   if (isThreeObject(v)) return false
   if (typeof (v as any).toJSON === 'function') return true
   const proto = Object.getPrototypeOf(v)
-  if (Array.isArray(v)) return v.every((x) => jsonable(x, depth + 1))
+  if (Array.isArray(v)) {
+    // As with every(), skip holes in sparse arrays. Avoid a closure per
+    // array when the recorder visits nested data on every checkpoint.
+    for (let i = 0, n = v.length; i < n; i++) {
+      if (i in v && !jsonable(v[i], depth + 1)) return false
+    }
+    return true
+  }
   if (proto !== Object.prototype && proto !== null) return false
   for (const key in v) {
     if (Object.hasOwn(v, key) && !jsonable((v as Record<string, unknown>)[key], depth + 1)) return false
@@ -68,26 +75,31 @@ function jsonable(v: unknown, depth = 0): boolean {
   return true
 }
 
-function valueOf(e: Entity, t: Trait, opts: SnapshotOptions): { ok: boolean; value: unknown } {
+const omitted = Symbol('omitted')
+
+function valueOf(world: App['world'], e: Entity, t: Trait, opts: SnapshotOptions): unknown {
   const type = t[$internal].type
-  if (type === 'tag') return { ok: true, value: true }
-  const raw = e.get(t)
+  if (type === 'tag') return true
   if (type === 'soa') {
     const out: Record<string, unknown> = {}
     const schema = t.schema as Record<string, unknown>
-    const fields = raw as Record<string, unknown>
-    for (const k in fields) {
-      if (!Object.hasOwn(fields, k)) continue
-      const v = fields[k]
+    // A struct read normally produces a field object. Copy its columns
+    // straight into the rounded snapshot instead of building two copies.
+    const fields = getStore(world, t) as Record<string, unknown[]>
+    const id = (e as number) & ENTITY_ID_MASK
+    for (const k in schema) {
+      if (!Object.hasOwn(schema, k)) continue
+      const v = fields[k]![id]
       if (opts.omitDefaults && schema[k] === v) continue
       if (jsonable(v)) out[k] = round(v, opts.precision)
       else if (opts.refs) out[k] = v
     }
-    return { ok: true, value: out }
+    return out
   }
-  if (opts.refs) return { ok: true, value: raw }
-  if (jsonable(raw)) return { ok: true, value: typeof (raw as any)?.toJSON === 'function' ? (raw as any).toJSON() : raw }
-  return { ok: false, value: undefined }
+  const raw = e.get(t)
+  if (opts.refs) return raw
+  if (jsonable(raw)) return typeof (raw as any)?.toJSON === 'function' ? (raw as any).toJSON() : raw
+  return omitted
 }
 
 function compareNames(a: Trait, b: Trait): number {
@@ -117,8 +129,8 @@ export function takeSnapshot(app: App, opts: SnapshotOptions = {}): Snapshot {
         continue
       }
       if (only && !only.has(t)) continue
-      const { ok, value } = valueOf(e, t, opts)
-      if (ok) {
+      const value = valueOf(world, e, t, opts)
+      if (value !== omitted) {
         traits[traitName(t)] = value
         matched = true
       }
