@@ -264,6 +264,32 @@ test(
       })
       await page.waitForFunction(() => document.querySelector('[aria-label="Resources as JSON"]')?.childElementCount === 1)
       expect(JSON.parse((await log.textContent())!).rows).toEqual([42])
+
+      // Scroll a short viewport between two timing rows. Give the monitor a
+      // deterministic value so the test doesn't depend on how fast a system ran.
+      await page.setViewportSize({ width: 480, height: 200 })
+      const systems = page.locator('#kiln-debug button').filter({ hasText: /^Systems \(ms\)$/ })
+      const inputs = systems.locator('..').locator('input')
+      await page.evaluate(() => {
+        const app = (window as any).__kiln_app
+        const list = app.systemsIn.bind(app)
+        app.sampleMs = 1.25
+        app.systemsIn = (phase: unknown) => list(phase).map((s: any) => ({ name: s.name, timing: { avg: app.sampleMs } }))
+      })
+      await systems.click()
+      const see = async (index: number, value: string) => {
+        const input = inputs.nth(index)
+        await input.evaluate(el => el.scrollIntoView({ block: 'center' }))
+        await page.waitForFunction(([el, expected]) => (el as HTMLInputElement).value === expected, [await input.elementHandle(), value])
+      }
+      await see(0, '1.250')
+      await see(-1, '1.250')
+      await advance(page, 'frame', 3)
+      await page.evaluate(() => { (window as any).__kiln_app.sampleMs = 2.5 })
+      await see(-1, '2.500')
+      // No DOM writes while scrolled away. The new value appears on return.
+      expect(await inputs.first().inputValue()).toBe('1.250')
+      await see(0, '2.500')
       expect(errors).toEqual([])
     } finally {
       await browser.close()

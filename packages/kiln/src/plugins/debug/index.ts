@@ -57,6 +57,7 @@ class DebugUI {
   private resFolder: any
   private resShown = 0
   private json: any
+  private timingsMonitor?: IntersectionObserver
   private jsonMonitor?: IntersectionObserver
   private jsonVisible = true
   private log?: HTMLDivElement
@@ -117,11 +118,32 @@ class DebugUI {
       .on('change', save)
 
     const sys = pane.addFolder({ title: 'Systems (ms)', expanded: false })
+    // Tweakpane refreshes every binding in a folder, including hundreds of
+    // offscreen input elements. Sample the timings as usual but only update
+    // the DOM for rows in or about to enter the scrollable panel.
+    type Monitor = { element: HTMLElement; refresh(): void }
+    const rows = new WeakMap<Element, Monitor>()
+    const visible = new Set<Monitor>()
+    if (typeof IntersectionObserver !== 'undefined') {
+      this.timingsMonitor = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          const row = rows.get(entry.target)!
+          if (entry.isIntersecting) {
+            visible.add(row)
+            if (sys.expanded && pane.expanded) row.refresh()
+          } else visible.delete(row)
+        }
+      }, { root: host, rootMargin: '48px 0px' })
+    }
     for (const p of PHASES) {
       for (const cs of app.systemsIn(p)) {
         const key = `${p.name}/${cs.name}`
         this.systems[key] = 0
-        sys.addBinding(this.systems, key, { readonly: true, interval: 0, format: (v: number) => v.toFixed(3) })
+        const row: Monitor = sys.addBinding(this.systems, key, { readonly: true, interval: 0, format: (v: number) => v.toFixed(3) })
+        if (this.timingsMonitor) {
+          rows.set(row.element, row)
+          this.timingsMonitor.observe(row.element)
+        } else visible.add(row)
       }
     }
 
@@ -158,7 +180,7 @@ class DebugUI {
       if (ctl.expanded) ctl.refresh()
       if (sys.expanded) {
         for (const p of PHASES) for (const cs of app.systemsIn(p)) this.systems[`${p.name}/${cs.name}`] = cs.timing.avg
-        sys.refresh()
+        for (const row of visible) row.refresh()
       }
       if (ent.expanded) {
         this.syncEntity()
@@ -326,6 +348,7 @@ class DebugUI {
     clearInterval(this.timer)
     clearInterval(this.graphTimer)
     window.removeEventListener('keydown', this.onKey)
+    this.timingsMonitor?.disconnect()
     this.jsonMonitor?.disconnect()
     this.pane.dispose()
     this.host.remove()
