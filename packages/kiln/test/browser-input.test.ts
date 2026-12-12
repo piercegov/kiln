@@ -1,8 +1,15 @@
 import { expect, test } from 'bun:test'
 import { createServer } from 'vite'
-import { chromium } from 'playwright-core'
+import { chromium, type Page } from 'playwright-core'
 import { kiln } from '../src/tooling/vite.ts'
 import { findChromium } from '../src/cli/shot.ts'
+
+// A busy renderer can spend several hundred milliseconds compiling its first frame.
+// Wait for the fixture to consume the input in Fixed (keyboard) or Update (pointer).
+async function advance(page: Page, clock: 'tick' | 'frame', count: number) {
+  const start = await page.evaluate(key => (window as any).__kiln_app.time[key] as number, clock)
+  await page.waitForFunction(({ key, end }) => (window as any).__kiln_app.time[key] >= end, { key: clock, end: start + count })
+}
 
 test(
   'keyboard reaches systems through the action map in a real browser',
@@ -30,10 +37,10 @@ test(
           return snap.entities[0].traits
         })
       await page.keyboard.down('KeyD')
-      await page.waitForTimeout(400)
+      await advance(page, 'tick', 24)
       await page.keyboard.up('KeyD')
       await page.keyboard.press('Space')
-      await page.waitForTimeout(200)
+      await advance(page, 'tick', 12)
       const t = await read()
       expect(errors).toEqual([])
       expect(t.Transform.x).toBeGreaterThan(0.5)
@@ -74,7 +81,7 @@ test(
       await setLock(true)
       await page.mouse.click(200, 150)
       await page.waitForFunction(() => document.pointerLockElement?.tagName === 'CANVAS')
-      await page.waitForTimeout(100)
+      await advance(page, 'frame', 2)
       expect((await look()).locked).toBe(true)
       const before = (await look()).yaw
       // Headless Chromium re-centres a locked synthetic mouse (movement nets to 0), so send the
@@ -84,7 +91,7 @@ test(
         const c = document.querySelector('canvas')!
         for (let i = 0; i < 3; i++) c.dispatchEvent(new PointerEvent('pointermove', { movementX: 20, clientX: 5, button: -1, bubbles: true }))
       })
-      await page.waitForTimeout(150)
+      await advance(page, 'frame', 2)
       expect((await look()).yaw).toBeCloseTo(before + 0.6, 3)
       // A second button pressed and released while one is held arrives as pointermoves with
       // `button` set, and Chrome gives those a bogus movement (a real session recorded 113, -45 on
@@ -97,11 +104,11 @@ test(
         c.dispatchEvent(chord(2))
         c.dispatchEvent(new PointerEvent('pointerup', { clientX: 5, button: 2, buttons: 0, bubbles: true }))
       })
-      await page.waitForTimeout(150)
+      await advance(page, 'frame', 2)
       expect((await look()).yaw).toBeCloseTo(before + 0.6, 3)
       await setLock(false)
       await page.waitForFunction(() => document.pointerLockElement === null)
-      await page.waitForTimeout(100)
+      await advance(page, 'frame', 2)
       expect((await look()).locked).toBe(false)
       expect(errors).toEqual([])
     } finally {
@@ -137,7 +144,7 @@ test(
           const input = app.resource(app.resourceList().find((r: { name: string }) => r.name === 'Input'))
           return { fire: input.down('fire'), alt: input.down('alt') }
         })
-      const settle = () => page.waitForTimeout(150)
+      const settle = () => advance(page, 'frame', 2)
       await page.mouse.move(200, 150)
       // The browser sends the left press and the right release below as pointermoves, not pointerdown/up.
       await page.mouse.down({ button: 'right' })
