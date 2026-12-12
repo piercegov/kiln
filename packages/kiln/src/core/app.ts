@@ -63,11 +63,14 @@ export interface KilnConfig {
   record?: boolean
   /** Spread the browser recorder's 60-frame world check over this many frames. A divisor of 60; default 1. */
   recordSlices?: number
+  /** Reuse read-only system query snapshots until their membership changes. Default false. */
+  cacheQueries?: boolean
   /** Module whose default export builds the app, for the CLI and scenarios. Default 'src/main.ts'. */
   entry?: string
 }
 
-export type ResolvedConfig = Required<Omit<KilnConfig, 'recordSlices'>> & Pick<KilnConfig, 'recordSlices'>
+type OptionalSettings = 'recordSlices' | 'cacheQueries'
+export type ResolvedConfig = Required<Omit<KilnConfig, OptionalSettings>> & Pick<KilnConfig, OptionalSettings>
 
 /** Typed helper for kiln.config.ts. */
 export function defineConfig(config: KilnConfig): KilnConfig {
@@ -87,6 +90,7 @@ function resolveConfig(c: KilnConfig): ResolvedConfig {
     maxFps: c.maxFps ?? 0,
     record: c.record ?? true,
     ...(c.recordSlices === undefined ? {} : { recordSlices: c.recordSlices }),
+    ...(c.cacheQueries === undefined ? {} : { cacheQueries: c.cacheQueries }),
     entry: c.entry ?? 'src/main.ts',
   }
 }
@@ -137,7 +141,7 @@ export class CompiledSystem implements GuardTarget {
     if (system.form === 'none') {
       this.run = () => fn(ctx)
     } else if (system.form === 'each') {
-      const plan = new RowPlan(world, system.query as QueryList, nameFn)
+      const plan = new RowPlan(world, system.query as QueryList, nameFn, app.config.cacheQueries)
       const each = (row: unknown, e: Entity) => {
         ctx.entity = e
         fn(row, ctx)
@@ -146,7 +150,7 @@ export class CompiledSystem implements GuardTarget {
     } else {
       const named = system.query as Record<string, QueryList>
       const views: Record<string, NamedQueryView> = {}
-      for (const key of Object.keys(named)) views[key] = new NamedQueryView(new RowPlan(world, named[key]!, nameFn))
+      for (const key of Object.keys(named)) views[key] = new NamedQueryView(new RowPlan(world, named[key]!, nameFn, app.config.cacheQueries))
       const list = Object.values(views)
       this.run = () => {
         for (let i = 0; i < list.length; i++) list[i]!.refresh()

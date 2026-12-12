@@ -92,17 +92,23 @@ function makeView(trait: Trait, mut: boolean, systemName: () => string, world: W
   return view
 }
 
+const EMPTY_ENTITIES: readonly Entity[] = Object.freeze([])
+
 /** One query, compiled for one system in one world. */
 export class RowPlan {
   readonly ref: Query<any>
   private slots: Slot[] = []
   private row: unknown[] = []
   private storesReady = false
+  private lastQuery?: object
+  private version = -1
+  private snapshot: readonly Entity[] = EMPTY_ENTITIES
 
   constructor(
     private world: World,
     list: QueryList,
     systemName: () => string,
+    private cacheQueries = false,
   ) {
     const params: QueryParameter[] = []
     for (const p of list) {
@@ -128,6 +134,26 @@ export class RowPlan {
   }
 
   entities(): readonly Entity[] {
+    if (this.cacheQueries && this.storesReady) {
+      const state = this.world[$internal]
+      // Koota commits pending removals from *all* queries at the next read,
+      // and consumes each Changed / Added / Removed set when it is read.
+      // Always let Koota perform those operations, and register on first use.
+      if (!state.dirtyQueries.size) {
+        const q = state.queryInstances[this.ref.id] ?? state.queriesHashMap.get(this.ref.hash)
+        if (q && q.entities.length === 0) return EMPTY_ENTITIES
+        if (q && !q.isTracking && typeof q.version === 'number') {
+          // SparseSet.dense is a copy of the live prefix. No Koota result
+          // decorators are needed here: Kiln binds rows to its own stores.
+          if (q !== this.lastQuery || q.version !== this.version) {
+            this.lastQuery = q
+            this.version = q.version
+            this.snapshot = Object.freeze(q.entities.dense as Entity[])
+          }
+          return this.snapshot
+        }
+      }
+    }
     const ents = this.world.query(this.ref)
     if (!this.storesReady) {
       for (const s of this.slots) {

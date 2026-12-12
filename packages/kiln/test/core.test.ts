@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
+  Added,
   App,
   Changed,
   chain,
@@ -13,6 +14,7 @@ import {
   Not,
   plugin,
   prefab,
+  Removed,
   resource,
   Rng,
   Startup,
@@ -373,6 +375,50 @@ describe('loop', () => {
 })
 
 describe('change tracking', () => {
+  test('cached queries see values, swaps, despawns and a second plan for the same traits', () => {
+    const seen: (readonly Entity[])[] = []
+    const totals: number[] = []
+    const Read = system({ all: [Health], same: [Health] }, ({ all, same }) => {
+      expect([...same]).toEqual([...all])
+      seen.push(all.entities)
+      let sum = 0
+      all.each(([h]) => { sum += h.hp })
+      totals.push(sum)
+    })
+    const app = mk({ cacheQueries: true }).add(Fixed, Read)
+    app.step(2)
+    const first = app.spawn(Health({ hp: 1 }))
+    const second = app.spawn(Health({ hp: 2 }))
+    app.step(2)
+    app.set(first, Health, { hp: 3 })
+    app.step(1)
+    app.despawn(first)
+    app.step(2)
+    app.despawn(second)
+    app.step(2)
+    expect(totals).toEqual([0, 0, 3, 3, 5, 2, 2, 0, 0])
+    expect(seen[3]).toBe(seen[4]!)
+    expect(seen[3]).toEqual([first, second])
+    expect(seen[6]).toEqual([second])
+    expect(seen[8]).toEqual([])
+  })
+
+  test('cached queries still consume Added, Changed and Removed once each', () => {
+    const seen: number[][] = []
+    const Observe = system({ a: [Added(Health)], c: [Changed(Health)], r: [Removed(Health)] }, ({ a, c, r }) => {
+      seen.push([a.length, c.length, r.length])
+    })
+    const app = mk({ cacheQueries: true }).add(Fixed, Observe)
+    app.step(2)
+    const e = app.spawn(Health)
+    app.step(2)
+    app.set(e, Health, { hp: 5 })
+    app.step(2)
+    app.despawn(e)
+    app.step(2)
+    expect(seen).toEqual([[0, 0, 0], [0, 0, 0], [1, 0, 0], [0, 0, 0], [0, 1, 0], [0, 0, 0], [0, 0, 1], [0, 0, 0]])
+  })
+
   test('each system gets its own Changed tracker', () => {
     const Damage = system([Mut(Health), IsPlayer], ([h], { time }) => {
       if (time.tick === 1) h.hp -= 1
