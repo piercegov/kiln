@@ -1,4 +1,4 @@
-import type { Entity, IsTag, QueryParameter, Trait, TraitRecord } from 'koota'
+import { $internal, type Entity, type IsTag, type QueryParameter, type Trait, type TraitRecord, type World } from 'koota'
 
 export const $mut = Symbol.for('kiln.mut')
 export const $track = Symbol.for('kiln.track')
@@ -42,6 +42,25 @@ export const Removed = tracker('removed')
 
 export function isTrack(p: unknown): p is TrackParam {
   return typeof p === 'object' && p !== null && (p as any)[$track] !== undefined
+}
+
+/**
+ * Read individual fields by entity without copying a whole struct. For example,
+ * `const health = fieldReader(world, Health)`, then `health(parent, 'hp')`.
+ * Absent entities, removed traits and stale ids give undefined. The reader
+ * follows live values even if the first entity with this trait arrives later.
+ */
+export function fieldReader<T extends Trait>(world: World, trait: T) {
+  const state = world[$internal]
+  const alive = world.has
+  const struct = trait[$internal].type === 'soa'
+  return <K extends keyof TraitRecord<T>>(entity: Entity | undefined, field: K): TraitRecord<T>[K] | undefined => {
+    if (entity === undefined || !alive(entity)) return undefined
+    if (!struct) return entity.get(trait)?.[field]
+    if (!entity.has(trait)) return undefined
+    const columns = state.traitInstances[trait.id]!.store as Record<K, TraitRecord<T>[K][]>
+    return columns[field][entity.id()]
+  }
 }
 
 /** Anything that can appear in a Kiln query. */

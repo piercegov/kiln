@@ -1,5 +1,5 @@
 // Compile-time checks, run by `tsc --noEmit`. Not executed.
-import { Mut, Not, resource, system, trait, Transform, type Entity } from '../src/index.ts'
+import { fieldReader, Mut, Not, resource, system, trait, Transform, type Entity } from '../src/index.ts'
 import type * as THREE from 'three'
 
 const Velocity = trait({ x: 0, y: 0, z: 0 })
@@ -32,4 +32,14 @@ system({ players: [Transform, IsPlayer], movers: [Mut(Transform)] }, ({ players,
   res.mut(Score).value += 1
   // @ts-expect-error res.get is read-only
   res.get(Score).value = 2
+})
+
+system([IsPlayer], (_, { world, entity }) => {
+  const position = fieldReader(world, Transform)
+  const x: number | undefined = position(entity, 'x')
+  // @ts-expect-error no such field
+  position(entity, 'hp')
+  // @ts-expect-error the entity may not have Transform
+  const y: number = position(entity, 'y')
+  void [x, y]
 })

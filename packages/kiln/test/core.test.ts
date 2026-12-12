@@ -7,6 +7,7 @@ import {
   createApp,
   CorePlugins,
   event,
+  fieldReader,
   Fixed,
   KilnError,
   Late,
@@ -41,6 +42,41 @@ function mk(config = {}) {
   apps.push(a)
   return a
 }
+
+describe('fieldReader', () => {
+  test('follows live values without confusing absent traits, recycled ids or other worlds', () => {
+    const a = mk(), b = mk()
+    const health = fieldReader(a.world, Health)
+    const e = a.spawn(IsCoin)
+    const other = b.spawn(Health)
+    expect(e.id()).toBe(other.id())
+    expect(health(undefined, 'hp')).toBeUndefined()
+    expect(health(e, 'hp')).toBeUndefined()
+    e.add(Health)
+    expect(health(e, 'hp')).toBe(10)
+    a.set(e, Health, { hp: 0 })
+    expect(health(e, 'hp')).toBe(0)
+    expect(health(other, 'hp')).toBeUndefined()
+    e.remove(Health)
+    expect(health(e, 'hp')).toBeUndefined()
+    a.despawn(e)
+    const next = a.spawn(Health({ hp: 7 }))
+    expect(next.id()).toBe(e.id())
+    expect(health(e, 'hp')).toBeUndefined()
+    expect(health(next, 'hp')).toBe(7)
+  })
+
+  test('reads object and struct fields from a dev system', () => {
+    const Label = trait(() => ({ text: 'Hi' }))
+    const Copy = system([Label], (_, { world, entity }) => {
+      expect(fieldReader(world, Label)(entity, 'text')).toBe('Hi')
+      expect(fieldReader(world, Health)(entity, 'hp')).toBe(8)
+    })
+    const app = mk({ dev: true }).add(Fixed, Copy)
+    app.spawn(Label, Health({ hp: 8 }))
+    app.step(1)
+  })
+})
 
 describe('system forms', () => {
   test('no-query system runs once per phase run', () => {

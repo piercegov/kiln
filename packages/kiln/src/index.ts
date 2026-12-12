@@ -3,7 +3,7 @@ export { Not, Or, createWorld } from 'koota'
 export { trait, relation } from './core/koota.ts'
 export type { Entity, World, Trait, TraitRecord, ConfigurableTrait, Relation } from 'koota'
 
-export { Mut, Changed, Added, Removed } from './core/access.ts'
+export { Mut, Changed, Added, Removed, fieldReader } from './core/access.ts'
 export type { MutParam, QueryParam, QueryList, QueryView, Row } from './core/access.ts'
 export { system, chain, runIf, not, withLabel } from './core/system.ts'
 export type { System, SystemEntry, Chain, Gate, Condition, ConditionContext, Schedulable, SystemContext, EntityContext, Res, TimeState, SystemOptions } from './core/system.ts'
